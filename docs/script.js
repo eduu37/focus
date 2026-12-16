@@ -33,19 +33,19 @@ const REPO_OVERRIDE = "";
     return;
   }
 
-  const releasesUrl = "https://github.com/" + repo + "/releases/latest";
   const repoUrl = "https://github.com/" + repo;
+  // URL fija de GitHub para el archivo del último release: descarga directa.
+  const downloadUrl = repoUrl + "/releases/latest/download/Focus.exe";
 
   downloadLinks.forEach(function (link) {
-    link.setAttribute("href", releasesUrl);
-    link.setAttribute("target", "_blank");
-    link.setAttribute("rel", "noopener");
+    link.setAttribute("href", downloadUrl);
+    link.removeAttribute("target");
   });
   repoLinks.forEach(function (link) {
     link.setAttribute("href", repoUrl);
   });
 
-  // Si el último release trae un archivo instalable, descárgalo directo.
+  // Lee el último release solo para mostrar la versión en la nota.
   fetch("https://api.github.com/repos/" + repo + "/releases/latest")
     .then(function (response) { return response.ok ? response.json() : null; })
     .then(function (release) {
