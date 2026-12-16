@@ -74,20 +74,29 @@ def record_session(duration_minutes, distractions, when=None):
 
 
 def compute_summary(data, today=None):
-    """Calcula tiempo enfocado hoy, racha de días consecutivos y distracciones evitadas."""
+    """Calcula tiempo enfocado hoy, racha, distracciones evitadas y los últimos 7 días."""
     today = today or date.today()
     sessions = data.get("sessions", []) if isinstance(data, dict) else []
     today_minutes = 0.0
     distractions_total = 0
     days = set()
+    by_day = {}
     for item in sessions:
         day = _parse_date(item.get("date"))
         if day is None:
             continue
         days.add(day)
+        try:
+            minutes = max(0.0, float(item.get("duration_minutes", 0)))
+        except (TypeError, ValueError):
+            minutes = 0.0
+        by_day[day] = by_day.get(day, 0.0) + minutes
         if day == today:
-            today_minutes += float(item.get("duration_minutes", 0))
-        distractions_total += int(item.get("distractions", 0))
+            today_minutes += minutes
+        try:
+            distractions_total += int(item.get("distractions", 0))
+        except (TypeError, ValueError):
+            pass
 
     # La racha cuenta desde hoy; si hoy aún no hay sesiones, desde ayer.
     cursor = today if today in days else today - timedelta(days=1)
@@ -96,9 +105,15 @@ def compute_summary(data, today=None):
         streak += 1
         cursor -= timedelta(days=1)
 
+    week = []
+    for offset in range(6, -1, -1):
+        day = today - timedelta(days=offset)
+        week.append({"date": day.isoformat(), "minutes": round(by_day.get(day, 0.0), 1)})
+
     return {
         "today_minutes": round(today_minutes, 1),
         "streak_days": streak,
         "distractions_avoided": distractions_total,
         "sessions": len(sessions),
+        "week": week,
     }

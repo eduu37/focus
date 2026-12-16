@@ -1,5 +1,6 @@
 """Widget flotante v6: interfaz limpia, reglas unificadas, perfiles con auto-guardado y modo píldora."""
 import math
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -103,6 +104,82 @@ def format_focus_minutes(minutes):
     if hours:
         return f"{hours}h {mins:02d}m"
     return f"{mins}m"
+
+WEEK_DAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+class WeekChart(QWidget):
+    """Gráfico de barras del enfoque de los últimos 7 días."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._week = []
+        self.setFixedHeight(96)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_week(self, week):
+        data = []
+        for item in week or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                minutes = max(0.0, float(item.get("minutes", 0)))
+            except (TypeError, ValueError):
+                minutes = 0.0
+            data.append((str(item.get("date", "")), minutes))
+        self._week = data
+        self.update()
+
+    def paintEvent(self, event):
+        if not self._week:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        width = float(self.width())
+        height = float(self.height())
+        count = len(self._week)
+        col_w = width / count
+        top = 16.0
+        bottom = 18.0
+        chart_h = max(10.0, height - top - bottom)
+        max_minutes = max([m for _d, m in self._week] + [1.0])
+        bar_w = min(18.0, col_w * 0.46)
+        for i, (day, minutes) in enumerate(self._week):
+            cx = col_w * i + col_w / 2.0
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#1a1e27"))
+            painter.drawRoundedRect(QRectF(cx - bar_w / 2.0, top, bar_w, chart_h), 4.0, 4.0)
+            if minutes > 0:
+                bar_h = max(4.0, chart_h * (minutes / max_minutes))
+                painter.setBrush(QColor("#8ea6ff" if i == count - 1 else "#6c8cff"))
+                painter.drawRoundedRect(
+                    QRectF(cx - bar_w / 2.0, top + chart_h - bar_h, bar_w, bar_h), 4.0, 4.0
+                )
+                font = QFont("Segoe UI")
+                font.setPixelSize(9)
+                font.setWeight(QFont.DemiBold)
+                painter.setFont(font)
+                painter.setPen(QColor("#cdd8ff"))
+                painter.drawText(
+                    QRectF(cx - col_w / 2.0, 0, col_w, top - 2),
+                    Qt.AlignHCenter | Qt.AlignBottom,
+                    format_focus_minutes(minutes),
+                )
+            label = day
+            try:
+                label = WEEK_DAYS[datetime.strptime(day, "%Y-%m-%d").weekday()]
+            except (TypeError, ValueError):
+                pass
+            font = QFont("Segoe UI")
+            font.setPixelSize(9)
+            painter.setFont(font)
+            painter.setPen(QColor("#cdd8ff" if i == count - 1 else "#7d8698"))
+            painter.drawText(
+                QRectF(cx - col_w / 2.0, height - bottom + 3, col_w, bottom - 3),
+                Qt.AlignHCenter | Qt.AlignTop,
+                label,
+            )
+        painter.end()
 
 
 def make_app_icon(size=64):
@@ -1360,6 +1437,25 @@ class FocusWidget(QWidget):
         cards.addWidget(card, 1)
         lay.addLayout(cards)
 
+        self.week_card = QFrame()
+        self.week_card.setObjectName("statCard")
+        week_lay = QVBoxLayout(self.week_card)
+        week_lay.setContentsMargins(10, 8, 10, 8)
+        week_lay.setSpacing(4)
+        week_header = QHBoxLayout()
+        week_header.setContentsMargins(0, 0, 0, 0)
+        week_title = QLabel("Últimos 7 días")
+        week_title.setObjectName("statCaption")
+        week_header.addWidget(week_title)
+        week_header.addStretch(1)
+        self.week_total_label = QLabel("")
+        self.week_total_label.setObjectName("statCaption")
+        week_header.addWidget(self.week_total_label)
+        week_lay.addLayout(week_header)
+        self.week_chart = WeekChart()
+        week_lay.addWidget(self.week_chart)
+        lay.addWidget(self.week_card)
+
         hint = QLabel("Se guarda al completar cada sesión de enfoque.")
         hint.setObjectName("hintLabel")
         hint.setAlignment(Qt.AlignCenter)
@@ -1940,11 +2036,22 @@ class FocusWidget(QWidget):
         if version:
             self.updateDismissed.emit(version)
 
-    def set_stats(self, today_minutes, streak_days, distractions_avoided):
+    def set_stats(self, today_minutes, streak_days, distractions_avoided, week=None):
         self.stat_today_value.setText(format_focus_minutes(today_minutes))
         days = int(streak_days)
         self.stat_streak_value.setText("1 día" if days == 1 else f"{days} días")
         self.stat_distractions_value.setText(str(int(distractions_avoided)))
+        week = week or []
+        self.week_chart.set_week(week)
+        total = 0.0
+        for item in week:
+            if not isinstance(item, dict):
+                continue
+            try:
+                total += max(0.0, float(item.get("minutes", 0)))
+            except (TypeError, ValueError):
+                pass
+        self.week_total_label.setText(f"Total: {format_focus_minutes(total)}")
 
     def set_volume_percent(self, percent):
         percent = max(0, min(100, int(percent)))

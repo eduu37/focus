@@ -12,7 +12,7 @@ Temporizador de enfoque para Windows, con una cápsula flotante siempre visible,
 - **Modo Compromiso**: mientras enfocas, evita salir de la app y bloquea ventanas de navegación privada.
 - **Descansos a pantalla completa**: cubren todos tus monitores. Hay un desbloqueo de emergencia que pide mantener presionado 5 segundos.
 - **Atajos globales**: `Ctrl+Alt+S` inicia o pausa, `Ctrl+Alt+P` cambia entre cápsula y panel.
-- **Estadísticas**: enfoque de hoy, racha y distracciones evitadas. Todo queda en tu equipo.
+- **Estadísticas**: enfoque de hoy, racha, distracciones evitadas y un gráfico de los últimos 7 días. Todo queda en tu equipo.
 
 ## Descargar
 

@@ -467,7 +467,10 @@ class AppController(QObject):
         data = data if data is not None else load_stats()
         summary = compute_summary(data)
         self.widget.set_stats(
-            summary["today_minutes"], summary["streak_days"], summary["distractions_avoided"]
+            summary["today_minutes"],
+            summary["streak_days"],
+            summary["distractions_avoided"],
+            summary.get("week", []),
         )
 
     # ------------------------------------------------------------------ Focus Guard: advertencia + acción

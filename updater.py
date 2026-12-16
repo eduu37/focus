@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 # Cambia esta versión al publicar un Release nuevo (etiqueta tipo v1.1.0).
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 GITHUB_REPO = "eduu37/focus"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
