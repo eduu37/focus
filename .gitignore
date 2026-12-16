@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Compilación
+build/
+dist/
+*.spec
+
+# Datos personales y caché generada al ejecutar la app
+config.json
+stats.json
+url_cache.json
+assets/favicons/
+assets/sounds/
+
+# Entorno
+.venv/
+venv/
+
+# Sistema
+Thumbs.db
+desktop.ini

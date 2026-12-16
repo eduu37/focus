@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Focus — Enfoque sin distracciones para Windows</title>
+  <meta name="description" content="Focus es un temporizador de enfoque con píldora flotante, bloqueo de sitios y programas, perfiles de sesión y descansos a pantalla completa. Gratis para Windows.">
+  <meta name="theme-color" content="#07080b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='15' fill='%2316181d' stroke='%236c8cff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='13' fill='none' stroke='%236c8cff' stroke-width='5' stroke-linecap='round' stroke-dasharray='70 20'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23eef1f6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="#inicio" aria-label="Focus, inicio">
+      <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="4" y="4" width="56" height="56" rx="15" fill="#16181d" stroke="#6c8cff" stroke-width="4"/>
+        <circle cx="32" cy="32" r="13" fill="none" stroke="#6c8cff" stroke-width="5" stroke-linecap="round" stroke-dasharray="70 20"/>
+        <circle cx="32" cy="32" r="4" fill="#eef1f6"/>
+      </svg>
+      <span>Focus</span>
+    </a>
+    <nav class="nav-links" aria-label="Secciones">
+      <a href="#funcionalidades">Funcionalidades</a>
+      <a href="#como-funciona">Cómo funciona</a>
+      <a href="#capturas">Capturas</a>
+      <a href="#descargar" class="nav-cta">Descargar</a>
+    </nav>
+  </div>
+</header>
+
+<main id="inicio">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-glow" aria-hidden="true"></div>
+    <div class="container hero-inner">
+      <div class="hero-copy">
+        <span class="badge">Windows 10 / 11 · Gratis</span>
+        <h1>Tu enfoque,<br>sin distracciones.</h1>
+        <p class="lead">
+          Focus es un temporizador de estudio y trabajo con una cápsula flotante siempre visible.
+          Bloquea los sitios y programas que te distraen, te obliga a descansar y te muestra tu progreso.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" data-download href="#descargar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 19h16"/></svg>
+            Descargar para Windows
+          </a>
+          <a class="btn btn-ghost" data-repo-link href="#descargar" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8 4 12l4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>
+            Ver código en GitHub
+          </a>
+        </div>
+        <ul class="hero-points">
+          <li>Sin cuentas ni registros</li>
+          <li>Tus datos se guardan en tu PC</li>
+          <li>Atajos de teclado globales</li>
+        </ul>
+      </div>
+
+      <div class="hero-visual" aria-label="Vista previa de Focus">
+        <div class="pill-float">
+          <img src="assets/pill.png" alt="Cápsula flotante de Focus con el tiempo y el objetivo" width="251" height="48">
+        </div>
+        <img class="widget-shot" src="assets/widget.png" alt="Panel de Focus en la pestaña Enfoque con el temporizador de 18:42" width="450" height="469">
+      </div>
+    </div>
+  </section>
+
+  <!-- FUNCIONALIDADES -->
+  <section id="funcionalidades" class="section">
+    <div class="container">
+      <p class="eyebrow">Funcionalidades</p>
+      <h2>Todo lo que necesitas para concentrarte</h2>
+      <p class="section-lead">Simple por fuera, estricto cuando hace falta.</p>
+
+      <div class="features">
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M12 2v3"/></svg>
+          </div>
+          <h3>Cápsula flotante</h3>
+          <p>El temporizador queda siempre encima de tus ventanas como una cápsula pequeña. Se adapta al largo de tu objetivo, se puede arrastrar y cambiar a panel completo con un clic.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <h3>Focus Guard</h3>
+          <p>Detecta los sitios y programas que te distraen mientras estudias o trabajas. Cierra o cambia la pestaña, o minimiza o cierra la aplicación. Incluye presets de redes sociales, Shorts y streaming.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>
+          </div>
+          <h3>Perfiles de sesión</h3>
+          <p>Guarda tus tiempos, reglas y acciones en perfiles. Vienen tres listos: Estudio Profundo, Trabajo Normal y Libre. Crea los tuyos y cámbialos cuando quieras.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          </div>
+          <h3>Modo Compromiso</h3>
+          <p>Cuando el enfoque está activo, no puedes salir de la app y se bloquean las ventanas de navegación privada. Ideal para los días en que te cuesta empezar.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4M8 11l2 2 6-5"/></svg>
+          </div>
+          <h3>Descansos a pantalla completa</h3>
+          <p>Al terminar un bloque de enfoque, tus pantallas se cubren con una cuenta atrás y una frase para descansar. Si de verdad lo necesitas, hay un desbloqueo de emergencia que pide mantener presionado 5 segundos.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          </div>
+          <h3>Estadísticas</h3>
+          <p>Mira cuánto enfocaste hoy, tu racha de días seguidos y cuántas distracciones evitó Focus Guard. Todo queda en tu computador.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+          </div>
+          <h3>Atajos globales</h3>
+          <p>Inicia o pausa con <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> y alterna entre cápsula y panel con <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd>, sin importar qué ventana tengas abierta.</p>
+        </article>
+
+        <article class="feature">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/></svg>
+          </div>
+          <h3>Modo Tester y más</h3>
+          <p>Prueba el bloqueo, el descanso o el aviso previo al instante antes de arrancar. También tienes sonidos, objetivo de sesión, avatar que cambia de ánimo y bandeja del sistema.</p>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- CÓMO FUNCIONA -->
+  <section id="como-funciona" class="section section-alt">
+    <div class="container">
+      <p class="eyebrow">Cómo funciona</p>
+      <h2>Empieza en tres pasos</h2>
+
+      <ol class="steps">
+        <li class="step">
+          <span class="step-num">1</span>
+          <h3>Elige perfil y objetivo</h3>
+          <p>Usa un perfil listo o crea el tuyo. Escribe qué quieres terminar en este bloque de enfoque.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">2</span>
+          <h3>Inicia el enfoque</h3>
+          <p>El temporizador arranca en modo cápsula. Focus Guard vigila en segundo plano y actúa si abres algo bloqueado.</p>
+        </li>
+        <li class="step">
+          <span class="step-num">3</span>
+          <h3>Descansa y repite</h3>
+          <p>Al terminar, la pantalla de descanso te obliga a parar. Vuelve con energía y revisa tus estadísticas.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- CAPTURAS -->
+  <section id="capturas" class="section">
+    <div class="container">
+      <p class="eyebrow">Capturas</p>
+      <h2>Así se ve Focus</h2>
+
+      <div class="shots-grid">
+        <figure class="shot shot-tall">
+          <img src="assets/guard.png" alt="Pestaña Guard de Focus con modo Lista Negra, Modo Compromiso y reglas activas" width="450" height="698" loading="lazy">
+          <figcaption><strong>Focus Guard</strong> Lista negra, lista blanca y Modo Compromiso.</figcaption>
+        </figure>
+        <div class="shots-col">
+          <figure class="shot">
+            <img src="assets/stats.png" alt="Pestaña Stats con el enfoque de hoy, la racha y las distracciones evitadas" width="450" height="469" loading="lazy">
+            <figcaption><strong>Estadísticas</strong> Tu avance de hoy, tu racha y las distracciones evitadas.</figcaption>
+          </figure>
+          <figure class="shot shot-pill">
+            <img src="assets/pill.png" alt="Cápsula compacta de Focus con el tiempo y el objetivo" width="251" height="48" loading="lazy">
+            <figcaption><strong>Cápsula</strong> Siempre visible y ajustada al texto de tu objetivo.</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <figure class="shot shot-wide">
+        <img src="assets/lock.png" alt="Pantalla de descanso de Focus con la cuenta atrás y una frase para descansar" width="1920" height="1080" loading="lazy">
+        <figcaption><strong>Descanso a pantalla completa</strong> En todos tus monitores, con desbloqueo de emergencia de 5 segundos.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- DESCARGA -->
+  <section id="descargar" class="section download">
+    <div class="container">
+      <div class="download-card">
+        <div class="download-glow" aria-hidden="true"></div>
+        <p class="eyebrow">Descarga</p>
+        <h2>Empieza a enfocarte hoy</h2>
+        <p class="section-lead">Descarga la última versión para Windows y ábrela. No necesitas crear una cuenta.</p>
+        <div class="hero-actions center">
+          <a class="btn btn-primary btn-lg" data-download href="#descargar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 19h16"/></svg>
+            Descargar para Windows
+          </a>
+          <a class="btn btn-ghost btn-lg" data-repo-link href="#descargar" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8 4 12l4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>
+            Código fuente
+          </a>
+        </div>
+        <p class="download-note" data-download-note>Windows 10 u 11 · Gratis · Tus datos quedan en tu equipo</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="container footer-inner">
+    <a class="brand" href="#inicio" aria-label="Focus, inicio">
+      <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="4" y="4" width="56" height="56" rx="15" fill="#16181d" stroke="#6c8cff" stroke-width="4"/>
+        <circle cx="32" cy="32" r="13" fill="none" stroke="#6c8cff" stroke-width="5" stroke-linecap="round" stroke-dasharray="70 20"/>
+        <circle cx="32" cy="32" r="4" fill="#eef1f6"/>
+      </svg>
+      <span>Focus</span>
+    </a>
+    <p>Hecho para estudiar y trabajar con calma.</p>
+    <a data-repo-link href="#descargar" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
