@@ -14,6 +14,8 @@ import win32con
 import win32gui
 import win32process
 
+from i18n import tr
+import theme
 from ui import format_time
 
 EMERGENCY_HOLD_MS = 5000
@@ -58,7 +60,7 @@ class LockWindow(QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose, False)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setObjectName("lockRoot")
-        self.setStyleSheet(LOCK_STYLE)
+        self.setStyleSheet(theme.apply(LOCK_STYLE))
         self.setFocusPolicy(Qt.StrongFocus)
         self.setGeometry(screen.geometry())
 
@@ -86,7 +88,7 @@ class LockWindow(QWidget):
         layout.setSpacing(0)
 
         if not self._primary:
-            hint = QLabel("Descanso en curso")
+            hint = QLabel(tr("Descanso en curso"))
             hint.setAlignment(Qt.AlignCenter)
             hint.setStyleSheet("color: #2a2f3b; font-size: 22px; font-weight: 600;")
             layout.addStretch(1)
@@ -103,7 +105,7 @@ class LockWindow(QWidget):
         layout.addLayout(top)
         layout.addStretch(5)
 
-        caption = QLabel("DESCANSO")
+        caption = QLabel(tr("DESCANSO"))
         caption.setAlignment(Qt.AlignCenter)
         caption_font = QFont("Segoe UI")
         caption_font.setPixelSize(15)
@@ -133,7 +135,7 @@ class LockWindow(QWidget):
         layout.addWidget(self.progress, 0, Qt.AlignHCenter)
         layout.addSpacing(14)
 
-        remaining_caption = QLabel("Tiempo restante para volver al enfoque")
+        remaining_caption = QLabel(tr("Tiempo restante para volver al enfoque"))
         remaining_caption.setAlignment(Qt.AlignCenter)
         remaining_caption.setStyleSheet("color: #5d6577; font-size: 13px;")
         layout.addWidget(remaining_caption, 0, Qt.AlignHCenter)
@@ -159,7 +161,7 @@ class LockWindow(QWidget):
         self._hold_bar.setFixedSize(120, 3)
         self._hold_bar.hide()
         bottom.addWidget(self._hold_bar, 0, Qt.AlignVCenter)
-        self.emergency_btn = QPushButton("Desbloqueo de emergencia")
+        self.emergency_btn = QPushButton(tr("Desbloqueo de emergencia"))
         self.emergency_btn.setObjectName("emergency")
         self.emergency_btn.setCursor(Qt.PointingHandCursor)
         self.emergency_btn.setFocusPolicy(Qt.NoFocus)
@@ -206,7 +208,7 @@ class LockWindow(QWidget):
         self._hold_clock.restart()
         self._hold_bar.setValue(0)
         self._hold_bar.show()
-        self.emergency_btn.setText("Mantén presionado… 0.0 / 5.0 s")
+        self.emergency_btn.setText(tr("Mantén presionado… {elapsed} / 5.0 s", elapsed="0.0"))
         self._hold_timer.start()
 
     def _hold_tick(self):
@@ -216,7 +218,7 @@ class LockWindow(QWidget):
             self.emergencyUnlocked.emit()
             return
         self._hold_bar.setValue(int(elapsed / EMERGENCY_HOLD_MS * 100))
-        self.emergency_btn.setText(f"Mantén presionado… {elapsed / 1000:.1f} / 5.0 s")
+        self.emergency_btn.setText(tr("Mantén presionado… {elapsed} / 5.0 s", elapsed=f"{elapsed / 1000:.1f}"))
 
     def _hold_cancel(self):
         if self._holding:
@@ -229,7 +231,7 @@ class LockWindow(QWidget):
             self._hold_bar.hide()
             self._hold_bar.setValue(0)
         if self.emergency_btn is not None:
-            self.emergency_btn.setText("Desbloqueo de emergencia")
+            self.emergency_btn.setText(tr("Desbloqueo de emergencia"))
 
 
 class LockScreen(QObject):
@@ -253,10 +255,18 @@ class LockScreen(QObject):
         return self._active
 
     def _next_tip(self):
-        tip = BREAK_TIPS[self._tip_index % len(BREAK_TIPS)]
+        tip = tr(BREAK_TIPS[self._tip_index % len(BREAK_TIPS)])
         self._tip_index += 1
         self.last_tip = tip
         return tip
+
+    def apply_accent(self):
+        for window in self._windows:
+            try:
+                window.setStyleSheet(theme.apply(LOCK_STYLE))
+                window.update()
+            except RuntimeError:
+                pass
 
     def start(self, remaining, total):
         self.close()

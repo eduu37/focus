@@ -68,6 +68,8 @@ from config import (
 )
 from favicons import FaviconManager
 from guard import OpenItemsScanner
+from i18n import get_language, set_language, tr, weekday_label
+import theme
 from updater import APP_VERSION
 
 WIDGET_WIDTH = 360
@@ -76,6 +78,7 @@ PILL_GOAL_WIDTH = 246
 PILL_HEIGHT = 38
 CARD_RADIUS = 20.0
 GUARD_PAGE_HEIGHT = 430
+STATS_PAGE_HEIGHT = 430
 
 BG_COLOR = QColor("#16181d")
 BG_ALERT = QColor("#2b1316")
@@ -104,9 +107,6 @@ def format_focus_minutes(minutes):
     if hours:
         return f"{hours}h {mins:02d}m"
     return f"{mins}m"
-
-WEEK_DAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-
 
 class WeekChart(QWidget):
     """Gráfico de barras del enfoque de los últimos 7 días."""
@@ -147,11 +147,11 @@ class WeekChart(QWidget):
         for i, (day, minutes) in enumerate(self._week):
             cx = col_w * i + col_w / 2.0
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#1a1e27"))
+            painter.setBrush(QColor(theme.c("chart_empty")))
             painter.drawRoundedRect(QRectF(cx - bar_w / 2.0, top, bar_w, chart_h), 4.0, 4.0)
             if minutes > 0:
                 bar_h = max(4.0, chart_h * (minutes / max_minutes))
-                painter.setBrush(QColor("#8ea6ff" if i == count - 1 else "#6c8cff"))
+                painter.setBrush(QColor(theme.c("light") if i == count - 1 else theme.c("accent")))
                 painter.drawRoundedRect(
                     QRectF(cx - bar_w / 2.0, top + chart_h - bar_h, bar_w, bar_h), 4.0, 4.0
                 )
@@ -159,7 +159,7 @@ class WeekChart(QWidget):
                 font.setPixelSize(9)
                 font.setWeight(QFont.DemiBold)
                 painter.setFont(font)
-                painter.setPen(QColor("#cdd8ff"))
+                painter.setPen(QColor(theme.c("update_text")))
                 painter.drawText(
                     QRectF(cx - col_w / 2.0, 0, col_w, top - 2),
                     Qt.AlignHCenter | Qt.AlignBottom,
@@ -167,13 +167,13 @@ class WeekChart(QWidget):
                 )
             label = day
             try:
-                label = WEEK_DAYS[datetime.strptime(day, "%Y-%m-%d").weekday()]
+                label = weekday_label(datetime.strptime(day, "%Y-%m-%d").weekday())
             except (TypeError, ValueError):
                 pass
             font = QFont("Segoe UI")
             font.setPixelSize(9)
             painter.setFont(font)
-            painter.setPen(QColor("#cdd8ff" if i == count - 1 else "#7d8698"))
+            painter.setPen(QColor(theme.c("update_text") if i == count - 1 else theme.c("caption")))
             painter.drawText(
                 QRectF(cx - col_w / 2.0, height - bottom + 3, col_w, bottom - 3),
                 Qt.AlignHCenter | Qt.AlignTop,
@@ -192,16 +192,16 @@ def make_app_icon(size=64):
     rect = QRectF(margin, margin, size - 2 * margin, size - 2 * margin)
     path = QPainterPath()
     path.addRoundedRect(rect, size * 0.24, size * 0.24)
-    painter.fillPath(path, QColor("#16181d"))
-    painter.setPen(QPen(QColor("#6c8cff"), size * 0.06))
+    painter.fillPath(path, QColor(theme.c("bg")))
+    painter.setPen(QPen(QColor(theme.c("accent")), size * 0.06))
     painter.drawPath(path)
     center = size / 2.0
     radius = size * 0.22
     ring_rect = QRectF(center - radius, center - radius, 2 * radius, 2 * radius)
-    painter.setPen(QPen(QColor("#6c8cff"), size * 0.085, Qt.SolidLine, Qt.RoundCap))
+    painter.setPen(QPen(QColor(theme.c("accent")), size * 0.085, Qt.SolidLine, Qt.RoundCap))
     painter.drawArc(ring_rect, 90 * 16, -290 * 16)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#eef1f6"))
+    painter.setBrush(QColor(theme.c("text")))
     dot = size * 0.06
     painter.drawEllipse(QRectF(center - dot, center - dot, 2 * dot, 2 * dot))
     painter.end()
@@ -299,7 +299,7 @@ def browser_fallback_icon(browser, size=16):
     key = (browser, size)
     if key in _BROWSER_ICONS:
         return _BROWSER_ICONS[key]
-    color, fg = _BROWSER_STYLE.get(browser, ("#6c8cff", "#0b0e14"))
+    color, fg = _BROWSER_STYLE.get(browser, (theme.c("accent"), "#0b0e14"))
     letter = (browser or "?")[:1].upper() or "?"
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
@@ -321,23 +321,25 @@ def browser_fallback_icon(browser, size=16):
 
 
 _CLEAR_ICON = None
+_CLEAR_ICON_BG = None
 
 
 def clear_button_icon():
-    """Icono de X blanca para el botón de limpiar de los campos de texto."""
-    global _CLEAR_ICON
-    if _CLEAR_ICON is None:
+    """Icono de X para el botón de limpiar de los campos de texto (se adapta al fondo)."""
+    global _CLEAR_ICON, _CLEAR_ICON_BG
+    if _CLEAR_ICON is None or _CLEAR_ICON_BG != theme.current_background():
         pixmap = QPixmap(32, 32)
         pixmap.fill(Qt.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        pen = QPen(QColor("#ffffff"), 3.2)
+        pen = QPen(QColor(theme.c("text")), 3.2)
         pen.setCapStyle(Qt.RoundCap)
         painter.setPen(pen)
         painter.drawLine(9, 9, 23, 23)
         painter.drawLine(23, 9, 9, 23)
         painter.end()
         _CLEAR_ICON = QIcon(pixmap)
+        _CLEAR_ICON_BG = theme.current_background()
     return _CLEAR_ICON
 
 
@@ -461,6 +463,8 @@ QLabel#ruleText { color: #dfe4ee; font-size: 11px; }
 QFrame#statCard { background: #101217; border: 1px solid #232833; border-radius: 12px; }
 QLabel#statValue { color: #eef1f6; font-size: 18px; font-weight: 600; }
 QLabel#statCaption { color: #7d8698; font-size: 10px; }
+QProgressBar#goalProgress { background: #222733; border: none; border-radius: 3px; }
+QProgressBar#goalProgress::chunk { background: #6c8cff; border-radius: 3px; }
 QComboBox {
     background: #101217; color: #e6e9f0; border: 1px solid #2b303c; border-radius: 8px;
     padding: 3px 8px; font-family: 'Segoe UI'; font-size: 11px;
@@ -516,12 +520,9 @@ QPushButton#dialogCancel {
 QPushButton#dialogCancel:hover { border-color: #3b4250; color: #eef1f6; }
 """
 
-TAB_NAMES = ("Enfoque", "Guard", "Tiempos", "Stats")
-
-
 def _progress_style(color):
     return (
-        "QProgressBar#progress { background: #222733; border: none; border-radius: 2px; }"
+        f"QProgressBar#progress {{ background: {theme.c('groove')}; border: none; border-radius: 2px; }}"
         f"QProgressBar#progress::chunk {{ background: {color}; border-radius: 2px; }}"
     )
 
@@ -530,13 +531,19 @@ class StateAvatar(QWidget):
     """Avatar vectorial pequeño que cambia de color y expresión según el estado."""
 
     COLORS = {
-        "focus": "#6c8cff",
         "alert": "#ff5a5f",
         "prebreak": "#ffb020",
         "break": "#ff8a5c",
         "paused": "#8b93a3",
         "idle": "#4d5568",
     }
+
+    def _state_color(self, state):
+        if state == "focus":
+            return theme.c("accent")
+        if theme.current_background() == "pastel" and state == "idle":
+            return theme.c("text_disabled")
+        return self.COLORS.get(state, theme.c("accent"))
 
     def __init__(self, size=22, parent=None):
         super().__init__(parent)
@@ -550,7 +557,7 @@ class StateAvatar(QWidget):
         return self._state
 
     def set_state(self, state):
-        if state not in self.COLORS:
+        if state != "focus" and state not in self.COLORS:
             state = "idle"
         if state != self._state:
             self._state = state
@@ -558,7 +565,7 @@ class StateAvatar(QWidget):
 
     def paintEvent(self, event):
         s = float(self._size)
-        color = QColor(self.COLORS.get(self._state, "#6c8cff"))
+        color = QColor(self._state_color(self._state))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         halo = QColor(color)
@@ -634,7 +641,7 @@ class SplitAddButton(QWidget):
         self.arrow_btn.setObjectName("splitArrow")
         self.arrow_btn.setCursor(Qt.PointingHandCursor)
         self.arrow_btn.setFocusPolicy(Qt.NoFocus)
-        self.arrow_btn.setToolTip("Más opciones")
+        self.arrow_btn.setToolTip(tr("Más opciones"))
         self._menu = menu
         self.arrow_btn.clicked.connect(self._show_menu)
         lay.addWidget(self.main_btn)
@@ -658,7 +665,7 @@ class ProfileNameDialog(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setModal(True)
         self.setWindowTitle(title)
-        self.setStyleSheet(STYLE + DIALOG_STYLE)
+        self.setStyleSheet(theme.apply(STYLE + DIALOG_STYLE))
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
@@ -675,7 +682,7 @@ class ProfileNameDialog(QDialog):
         header.addStretch(1)
         close_btn = QPushButton("\u2715")
         close_btn.setObjectName("icon")
-        close_btn.setToolTip("Cerrar")
+        close_btn.setToolTip(tr("Cerrar"))
         close_btn.setCursor(Qt.PointingHandCursor)
         close_btn.setFocusPolicy(Qt.NoFocus)
         close_btn.clicked.connect(self.reject)
@@ -693,13 +700,13 @@ class ProfileNameDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addStretch(1)
-        cancel_btn = QPushButton("Cancelar")
+        cancel_btn = QPushButton(tr("Cancelar"))
         cancel_btn.setObjectName("dialogCancel")
         cancel_btn.setCursor(Qt.PointingHandCursor)
         cancel_btn.setFocusPolicy(Qt.NoFocus)
         cancel_btn.clicked.connect(self.reject)
         buttons.addWidget(cancel_btn)
-        ok_btn = QPushButton("Aceptar")
+        ok_btn = QPushButton(tr("Aceptar"))
         ok_btn.setObjectName("dialogOk")
         ok_btn.setCursor(Qt.PointingHandCursor)
         ok_btn.setDefault(True)
@@ -744,10 +751,27 @@ class FocusWidget(QWidget):
     pillOpacityChanged = Signal(int)
     updateDownloadRequested = Signal()
     updateDismissed = Signal(str)
+    accentChanged = Signal(str)
+    backgroundChanged = Signal(str)
+    languageChanged = Signal(str)
+    dailyGoalChanged = Signal(int)
 
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
         self._cfg = cfg
+        language = str(cfg.get("language", "es") or "es")
+        self._language = language if language in ("es", "en") else "es"
+        set_language(self._language)
+        try:
+            self._daily_goal = max(15, min(720, int(cfg.get("daily_goal_minutes", 120) or 120)))
+        except (TypeError, ValueError):
+            self._daily_goal = 120
+        accent = str(cfg.get("accent", theme.DEFAULT_ACCENT) or theme.DEFAULT_ACCENT)
+        self._accent = accent if accent in theme.ACCENTS else theme.DEFAULT_ACCENT
+        background = str(cfg.get("background", theme.DEFAULT_BACKGROUND) or theme.DEFAULT_BACKGROUND)
+        self._background = background if background in theme.BACKGROUNDS else theme.DEFAULT_BACKGROUND
+        theme.set_accent(self._accent)
+        theme.set_background(self._background)
         self._focus = int(cfg["focus_minutes"])
         self._break = int(cfg["break_minutes"])
         self._guard_mode = cfg.get("guard_mode", "blacklist")
@@ -793,7 +817,7 @@ class FocusWidget(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Focus")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(theme.apply(STYLE))
         self.setFixedWidth(WIDGET_WIDTH)
 
         self._toast = QLabel(self)
@@ -835,7 +859,7 @@ class FocusWidget(QWidget):
         self.profile_combo.setFixedHeight(24)
         self.profile_combo.setMinimumWidth(82)
         self.profile_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.profile_combo.setToolTip("Perfil de sesión (se guarda automáticamente)")
+        self.profile_combo.setToolTip(tr("Perfil de sesión (se guarda automáticamente)"))
         try:
             self.profile_combo.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         except Exception:
@@ -844,7 +868,7 @@ class FocusWidget(QWidget):
         header.addWidget(self.profile_combo, 1, Qt.AlignVCenter)
         self.profile_menu_btn = QPushButton("\u2022\u2022\u2022")
         self.profile_menu_btn.setObjectName("icon")
-        self.profile_menu_btn.setToolTip("Opciones de perfil")
+        self.profile_menu_btn.setToolTip(tr("Opciones de perfil"))
         self.profile_menu_btn.setCursor(Qt.PointingHandCursor)
         self.profile_menu_btn.setFocusPolicy(Qt.NoFocus)
         self.profile_menu_btn.clicked.connect(self._show_profile_menu)
@@ -857,14 +881,14 @@ class FocusWidget(QWidget):
         header.addWidget(self.mute_btn)
         self.view_btn = QPushButton("\u25c9")
         self.view_btn.setObjectName("icon")
-        self.view_btn.setToolTip("Vista compacta (píldora)")
+        self.view_btn.setToolTip(tr("Vista compacta (píldora)"))
         self.view_btn.setCursor(Qt.PointingHandCursor)
         self.view_btn.setFocusPolicy(Qt.NoFocus)
         self.view_btn.clicked.connect(lambda: self.set_compact(True, smooth=True))
         header.addWidget(self.view_btn)
         close_btn = QPushButton("\u2715")
         close_btn.setObjectName("icon")
-        close_btn.setToolTip("Salir de la aplicación")
+        close_btn.setToolTip(tr("Salir de la aplicación"))
         close_btn.setCursor(Qt.PointingHandCursor)
         close_btn.setFocusPolicy(Qt.NoFocus)
         close_btn.clicked.connect(self.hideRequested.emit)
@@ -873,10 +897,10 @@ class FocusWidget(QWidget):
         ex.addSpacing(5)
 
         self.goal_edit = QLineEdit(self._goal)
-        self.goal_edit.setPlaceholderText("Objetivo: ej. Terminar guía de estudio")
+        self.goal_edit.setPlaceholderText(tr("Objetivo: ej. Terminar guía de estudio"))
         self.goal_edit.setMaxLength(120)
         enable_clear_button(self.goal_edit)
-        self.goal_edit.setToolTip("Objetivo actual del bloque de enfoque")
+        self.goal_edit.setToolTip(tr("Objetivo actual del bloque de enfoque"))
         self.goal_edit.editingFinished.connect(self._on_goal_edited)
         ex.addWidget(self.goal_edit)
         ex.addSpacing(4)
@@ -886,21 +910,21 @@ class FocusWidget(QWidget):
         ub = QHBoxLayout(self.update_banner)
         ub.setContentsMargins(10, 4, 4, 6)
         ub.setSpacing(6)
-        self.update_label = QLabel("Nueva versión disponible")
+        self.update_label = QLabel(tr("Nueva versión disponible"))
         self.update_label.setObjectName("updateLabel")
         ub.addWidget(self.update_label, 1)
-        self.update_btn = QPushButton("Descargar")
+        self.update_btn = QPushButton(tr("Descargar"))
         self.update_btn.setObjectName("updateBtn")
         self.update_btn.setCursor(Qt.PointingHandCursor)
         self.update_btn.setFocusPolicy(Qt.NoFocus)
-        self.update_btn.setToolTip("Abrir la página de descarga de la nueva versión")
+        self.update_btn.setToolTip(tr("Abrir la página de descarga de la nueva versión"))
         self.update_btn.clicked.connect(self.updateDownloadRequested.emit)
         ub.addWidget(self.update_btn)
         self.update_close_btn = QPushButton("\u2715")
         self.update_close_btn.setObjectName("updateClose")
         self.update_close_btn.setCursor(Qt.PointingHandCursor)
         self.update_close_btn.setFocusPolicy(Qt.NoFocus)
-        self.update_close_btn.setToolTip("No avisar de esta versión")
+        self.update_close_btn.setToolTip(tr("No avisar de esta versión"))
         self.update_close_btn.clicked.connect(self._on_update_close)
         ub.addWidget(self.update_close_btn)
         self.update_banner.hide()
@@ -914,7 +938,8 @@ class FocusWidget(QWidget):
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
         self._tabs = []
-        for index, name in enumerate(TAB_NAMES):
+        tab_names = (tr("Enfoque"), tr("Guard"), tr("Tiempos"), tr("Stats"), tr("Ajustes"))
+        for index, name in enumerate(tab_names):
             tab = QPushButton(name)
             tab.setObjectName("tab")
             tab.setCheckable(True)
@@ -933,6 +958,7 @@ class FocusWidget(QWidget):
         self.stack.addWidget(self._build_guard_page())
         self.stack.addWidget(self._build_times_page())
         self.stack.addWidget(self._build_stats_page())
+        self.stack.addWidget(self._build_settings_page())
         ex.addWidget(self.stack)
         root.addWidget(self.expanded_content)
 
@@ -951,7 +977,7 @@ class FocusWidget(QWidget):
         pill_goal_font = QFont("Segoe UI")
         pill_goal_font.setPixelSize(10)
         self.pill_goal_label.setFont(pill_goal_font)
-        self.pill_goal_label.setStyleSheet("color: #9aa3b5;")
+        self.pill_goal_label.setStyleSheet(f"color: {theme.c('pill_text')};")
         pl.addWidget(self.pill_avatar, 0, Qt.AlignVCenter)
         pl.addWidget(self.pill_time_label, 0, Qt.AlignVCenter)
         pl.addWidget(self.pill_goal_label, 1, Qt.AlignVCenter)
@@ -976,7 +1002,7 @@ class FocusWidget(QWidget):
         lay.setContentsMargins(0, 12, 0, 0)
         lay.setSpacing(0)
 
-        self.phase_label = QLabel("ENFOQUE")
+        self.phase_label = QLabel(tr("ENFOQUE"))
         self.phase_label.setObjectName("phaseLabel")
         self.phase_label.setAlignment(Qt.AlignCenter)
         phase_font = QFont("Segoe UI")
@@ -1000,14 +1026,14 @@ class FocusWidget(QWidget):
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(4)
-        self.progress.setStyleSheet(_progress_style("#6c8cff"))
+        self.progress.setStyleSheet(_progress_style(theme.c("accent")))
         lay.addSpacing(4)
         lay.addWidget(self.progress)
         lay.addSpacing(12)
 
         for label_text, options, current, store, handler in (
-            ("Enfoque", FOCUS_OPTIONS, self._focus, self._focus_chips, self._on_focus_chip),
-            ("Descanso", BREAK_OPTIONS, self._break, self._break_chips, self._on_break_chip),
+            (tr("Enfoque"), FOCUS_OPTIONS, self._focus, self._focus_chips, self._on_focus_chip),
+            (tr("Descanso"), BREAK_OPTIONS, self._break, self._break_chips, self._on_break_chip),
         ):
             row = QHBoxLayout()
             row.setSpacing(6)
@@ -1034,7 +1060,7 @@ class FocusWidget(QWidget):
         banner = QHBoxLayout(self.prebreak_banner)
         banner.setContentsMargins(12, 5, 6, 5)
         banner.setSpacing(8)
-        self.prebreak_label = QLabel("Descanso en 00:20")
+        self.prebreak_label = QLabel(tr("Descanso en {time}", time="00:20"))
         self.prebreak_label.setObjectName("bannerLabel")
         banner.addWidget(self.prebreak_label)
         banner.addStretch(1)
@@ -1042,7 +1068,7 @@ class FocusWidget(QWidget):
         self.postpone_btn.setObjectName("amberBtn")
         self.postpone_btn.setCursor(Qt.PointingHandCursor)
         self.postpone_btn.setFocusPolicy(Qt.NoFocus)
-        self.postpone_btn.setToolTip("Posponer el descanso 5 minutos")
+        self.postpone_btn.setToolTip(tr("Posponer el descanso 5 minutos"))
         self.postpone_btn.clicked.connect(self.postponeClicked.emit)
         banner.addWidget(self.postpone_btn)
         self.prebreak_banner.hide()
@@ -1058,13 +1084,13 @@ class FocusWidget(QWidget):
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
-        self.primary_btn = QPushButton("Iniciar")
+        self.primary_btn = QPushButton(tr("Iniciar"))
         self.primary_btn.setObjectName("primary")
         self.primary_btn.setCursor(Qt.PointingHandCursor)
         self.primary_btn.setFocusPolicy(Qt.NoFocus)
         self.primary_btn.clicked.connect(self.startClicked.emit)
         controls.addWidget(self.primary_btn, 1)
-        self.reset_btn = QPushButton("Reiniciar")
+        self.reset_btn = QPushButton(tr("Reiniciar"))
         self.reset_btn.setObjectName("ghost")
         self.reset_btn.setCursor(Qt.PointingHandCursor)
         self.reset_btn.setFocusPolicy(Qt.NoFocus)
@@ -1094,35 +1120,35 @@ class FocusWidget(QWidget):
         lay.setContentsMargins(0, 12, 4, 4)
         lay.setSpacing(0)
 
-        hint = QLabel("Modo de operación")
+        hint = QLabel(tr("Modo de operación"))
         hint.setObjectName("hintLabel")
         lay.addWidget(hint)
         lay.addSpacing(4)
         self._make_choice_chips(
             lay,
-            (("blacklist", "Lista Negra (Normal)"), ("whitelist", "Lista Blanca (Estricta)")),
+            (("blacklist", tr("Lista Negra (Normal)")), ("whitelist", tr("Lista Blanca (Estricta)"))),
             self._guard_mode,
             self._mode_chips,
             self._on_guard_mode_clicked,
         )
         for chip in self._mode_chips.values():
             chip.setToolTip(
-                "Bloquea solo lo que añadas a las listas"
+                tr("Bloquea solo lo que añadas a las listas")
                 if chip is self._mode_chips.get("blacklist")
-                else "Bloquea todo salvo lo añadido a Permitidos"
+                else tr("Bloquea todo salvo lo añadido a Permitidos")
             )
         lay.addSpacing(9)
 
         comp_row = QHBoxLayout()
         comp_row.setSpacing(6)
-        self.commitment_chip = QPushButton("Modo Compromiso")
+        self.commitment_chip = QPushButton(tr("Modo Compromiso"))
         self.commitment_chip.setObjectName("chip")
         self.commitment_chip.setCheckable(True)
         self.commitment_chip.setChecked(self._commitment)
         self.commitment_chip.setCursor(Qt.PointingHandCursor)
         self.commitment_chip.setFocusPolicy(Qt.NoFocus)
         self.commitment_chip.setToolTip(
-            "Durante el enfoque bloquea ventanas Incógnito/InPrivate/Privada y desactiva Salir de la bandeja"
+            tr("Durante el enfoque bloquea ventanas Incógnito/InPrivate/Privada y desactiva Salir de la bandeja")
         )
         self.commitment_chip.clicked.connect(self._on_commitment_clicked)
         comp_row.addWidget(self.commitment_chip)
@@ -1130,26 +1156,26 @@ class FocusWidget(QWidget):
         lay.addLayout(comp_row)
         lay.addSpacing(9)
 
-        hint = QLabel("Acción en pestañas bloqueadas")
+        hint = QLabel(tr("Acción en pestañas bloqueadas"))
         hint.setObjectName("hintLabel")
         lay.addWidget(hint)
         lay.addSpacing(4)
         self._make_choice_chips(
             lay,
-            (("close", "Cerrar pestaña"), ("switch", "Cambiar pestaña"), ("warn", "Solo advertir")),
+            (("close", tr("Cerrar pestaña")), ("switch", tr("Cambiar pestaña")), ("warn", tr("Solo advertir"))),
             self._tab_action,
             self._tab_action_chips,
             self._on_tab_action_clicked,
         )
         lay.addSpacing(9)
 
-        hint = QLabel("Acción en programas bloqueados")
+        hint = QLabel(tr("Acción en programas bloqueados"))
         hint.setObjectName("hintLabel")
         lay.addWidget(hint)
         lay.addSpacing(4)
         self._make_choice_chips(
             lay,
-            (("minimize", "Minimizar"), ("close", "Cerrar app")),
+            (("minimize", tr("Minimizar")), ("close", tr("Cerrar app"))),
             self._app_action,
             self._app_action_chips,
             self._on_app_action_clicked,
@@ -1159,22 +1185,22 @@ class FocusWidget(QWidget):
         # ---------------------------------------------- Reglas activas (acordeón)
         rules_header = QHBoxLayout()
         rules_header.setSpacing(4)
-        self.rules_toggle_btn = QPushButton("Reglas activas (0) \u25b8")
+        self.rules_toggle_btn = QPushButton(tr("Reglas activas ({count}) {arrow}", count=0, arrow="\u25b8"))
         self.rules_toggle_btn.setObjectName("accordion")
         self.rules_toggle_btn.setCursor(Qt.PointingHandCursor)
         self.rules_toggle_btn.setFocusPolicy(Qt.NoFocus)
-        self.rules_toggle_btn.setToolTip("Mostrar u ocultar las reglas activas")
+        self.rules_toggle_btn.setToolTip(tr("Mostrar u ocultar las reglas activas"))
         self.rules_toggle_btn.clicked.connect(self._toggle_rules)
         rules_header.addWidget(self.rules_toggle_btn, 1)
         self.presets_menu = QMenu(self)
         for label, _rules in BLOCK_PRESETS:
-            action = self.presets_menu.addAction(label)
+            action = self.presets_menu.addAction(tr(label))
             action.triggered.connect(lambda _checked=False, name=label: self._apply_preset(name))
-        self.presets_btn = QPushButton("Presets \u25be")
+        self.presets_btn = QPushButton(tr("Presets") + " \u25be")
         self.presets_btn.setObjectName("chip")
         self.presets_btn.setCursor(Qt.PointingHandCursor)
         self.presets_btn.setFocusPolicy(Qt.NoFocus)
-        self.presets_btn.setToolTip("Añadir reglas rápidas a la Lista Negra")
+        self.presets_btn.setToolTip(tr("Añadir reglas rápidas a la Lista Negra"))
         self.presets_btn.setMenu(self.presets_menu)
         rules_header.addWidget(self.presets_btn, 0, Qt.AlignRight)
         lay.addLayout(rules_header)
@@ -1188,7 +1214,7 @@ class FocusWidget(QWidget):
         input_row = QHBoxLayout()
         input_row.setSpacing(5)
         self.rule_input = QLineEdit()
-        self.rule_input.setPlaceholderText("Sitio, ruta o programa.exe")
+        self.rule_input.setPlaceholderText(tr("Sitio, ruta o programa.exe"))
         enable_clear_button(self.rule_input)
         self.rule_input.returnPressed.connect(self._on_manual_add)
         input_row.addWidget(self.rule_input, 1)
@@ -1197,7 +1223,7 @@ class FocusWidget(QWidget):
         self.rule_add_btn.setFixedSize(28, 26)
         self.rule_add_btn.setCursor(Qt.PointingHandCursor)
         self.rule_add_btn.setFocusPolicy(Qt.NoFocus)
-        self.rule_add_btn.setToolTip("Añadir regla")
+        self.rule_add_btn.setToolTip(tr("Añadir regla"))
         self.rule_add_btn.clicked.connect(self._on_manual_add)
         input_row.addWidget(self.rule_add_btn)
         rb.addLayout(input_row)
@@ -1212,11 +1238,11 @@ class FocusWidget(QWidget):
         self._list_sections = {}
         lay.addSpacing(2)
         self.refresh_windows_btn, self.windows_layout = self._add_list_section(
-            lay, "windows", "Programas abiertos", "Pulsa Actualizar para escanear."
+            lay, "windows", tr("Programas abiertos"), tr("Pulsa Actualizar para escanear.")
         )
         lay.addSpacing(4)
         self.refresh_tabs_btn, self.tabs_layout = self._add_list_section(
-            lay, "tabs", "Pestañas del navegador", "Pulsa Actualizar para escanear."
+            lay, "tabs", tr("Pestañas del navegador"), tr("Pulsa Actualizar para escanear.")
         )
         lay.addStretch(1)
 
@@ -1251,10 +1277,10 @@ class FocusWidget(QWidget):
         toggle.setCursor(Qt.PointingHandCursor)
         toggle.setFocusPolicy(Qt.NoFocus)
         toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        toggle.setToolTip("Mostrar u ocultar esta lista")
+        toggle.setToolTip(tr("Mostrar u ocultar esta lista"))
         toggle.clicked.connect(lambda _checked=False, k=key: self._toggle_list_section(k))
         header.addWidget(toggle, 1)
-        button = QPushButton("Actualizar")
+        button = QPushButton(tr("Actualizar"))
         button.setObjectName("chip")
         button.setCursor(Qt.PointingHandCursor)
         button.setFocusPolicy(Qt.NoFocus)
@@ -1319,27 +1345,27 @@ class FocusWidget(QWidget):
         lay.setSpacing(0)
 
         self.spin_focus = self._add_spin_row(
-            lay, "Duración de enfoque", "min", LIMITS["focus_minutes"], self._cfg["focus_minutes"]
+            lay, tr("Duración de enfoque"), "min", LIMITS["focus_minutes"], self._cfg["focus_minutes"]
         )
         self.spin_break = self._add_spin_row(
-            lay, "Descanso corto", "min", LIMITS["break_minutes"], self._cfg["break_minutes"]
+            lay, tr("Descanso corto"), "min", LIMITS["break_minutes"], self._cfg["break_minutes"]
         )
         self.spin_long = self._add_spin_row(
-            lay, "Descanso largo", "min", LIMITS["long_break_minutes"], self._cfg["long_break_minutes"]
+            lay, tr("Descanso largo"), "min", LIMITS["long_break_minutes"], self._cfg["long_break_minutes"]
         )
         self.spin_every = self._add_spin_row(
-            lay, "Descanso largo cada", "ciclos", LIMITS["long_break_every"], self._cfg["long_break_every"]
+            lay, tr("Descanso largo cada"), tr("ciclos"), LIMITS["long_break_every"], self._cfg["long_break_every"]
         )
         self.spin_prebreak = self._add_spin_row(
-            lay, "Aviso previo al bloqueo", "s", LIMITS["prebreak_seconds"], self._cfg["prebreak_seconds"]
+            lay, tr("Aviso previo al bloqueo"), "s", LIMITS["prebreak_seconds"], self._cfg["prebreak_seconds"]
         )
         self.spin_grace = self._add_spin_row(
-            lay, "Gracia de Focus Guard", "s", LIMITS["grace_seconds"], self._cfg["grace_seconds"]
+            lay, tr("Gracia de Focus Guard"), "s", LIMITS["grace_seconds"], self._cfg["grace_seconds"]
         )
 
         presets_row = QHBoxLayout()
         presets_row.setSpacing(6)
-        preset_label = QLabel("Presets")
+        preset_label = QLabel(tr("Presets"))
         preset_label.setObjectName("groupLabel")
         presets_row.addWidget(preset_label)
         presets_row.addStretch(1)
@@ -1348,23 +1374,23 @@ class FocusWidget(QWidget):
             chip.setObjectName("chip")
             chip.setCursor(Qt.PointingHandCursor)
             chip.setFocusPolicy(Qt.NoFocus)
-            chip.setToolTip(f"Enfoque {_focus} min · Descanso corto {_short} min · Descanso largo {_long} min")
+            chip.setToolTip(tr("Enfoque {focus} min · Descanso corto {short} min · Descanso largo {long} min", focus=_focus, short=_short, long=_long))
             chip.clicked.connect(lambda _checked=False, vals=(_focus, _short, _long): self._apply_time_preset(*vals))
             presets_row.addWidget(chip)
         lay.addLayout(presets_row)
         lay.addSpacing(12)
 
-        audio_label = QLabel("Audio y píldora")
+        audio_label = QLabel(tr("Audio y píldora"))
         audio_label.setObjectName("groupLabel")
         lay.addWidget(audio_label)
         lay.addSpacing(7)
 
         volume_percent = int(round(max(0.0, min(1.0, float(self._cfg.get("volume", 0.7)))) * 100))
-        self.volume_slider, self.volume_value = self._add_slider_row(lay, "Volumen", 0, 100, volume_percent)
+        self.volume_slider, self.volume_value = self._add_slider_row(lay, tr("Volumen"), 0, 100, volume_percent)
         self.volume_slider.valueChanged.connect(self._on_volume_slider)
         opacity_percent = int(round(self._pill_opacity * 100))
         self.opacity_slider, self.opacity_value = self._add_slider_row(
-            lay, "Opacidad de la píldora", int(round(PILL_OPACITY_MIN * 100)), 100, opacity_percent
+            lay, tr("Opacidad de la píldora"), int(round(PILL_OPACITY_MIN * 100)), 100, opacity_percent
         )
         self.opacity_slider.valueChanged.connect(self._on_opacity_slider)
         self.volume_value.setText(f"{volume_percent}%")
@@ -1421,21 +1447,60 @@ class FocusWidget(QWidget):
         return slider, value_label
 
     def _build_stats_page(self):
+        outer = QWidget()
+        outer.setObjectName("page")
+        outer_lay = QVBoxLayout(outer)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFixedHeight(STATS_PAGE_HEIGHT)
+        scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
         page = QWidget()
         page.setObjectName("page")
+        page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 12, 0, 0)
-        lay.setSpacing(10)
+        lay.setContentsMargins(0, 12, 4, 8)
+        lay.setSpacing(8)
 
         cards = QHBoxLayout()
         cards.setSpacing(8)
-        self.stat_today_value, card = self._make_stat_card("Enfoque hoy")
+        self.stat_today_value, card = self._make_stat_card(tr("Enfoque hoy"))
         cards.addWidget(card, 1)
-        self.stat_streak_value, card = self._make_stat_card("Racha")
+        self.stat_streak_value, card = self._make_stat_card(tr("Racha"))
         cards.addWidget(card, 1)
-        self.stat_distractions_value, card = self._make_stat_card("Distracciones")
+        self.stat_distractions_value, card = self._make_stat_card(tr("Distracciones"))
         cards.addWidget(card, 1)
         lay.addLayout(cards)
+
+        # Meta diaria
+        self.goal_card = QFrame()
+        self.goal_card.setObjectName("statCard")
+        goal_lay = QVBoxLayout(self.goal_card)
+        goal_lay.setContentsMargins(10, 7, 10, 9)
+        goal_lay.setSpacing(4)
+        goal_header = QHBoxLayout()
+        goal_header.setContentsMargins(0, 0, 0, 0)
+        goal_title = QLabel(tr("Meta diaria"))
+        goal_title.setObjectName("statCaption")
+        goal_header.addWidget(goal_title)
+        goal_header.addStretch(1)
+        self.daily_goal_label = QLabel("")
+        self.daily_goal_label.setObjectName("statCaption")
+        goal_header.addWidget(self.daily_goal_label)
+        goal_lay.addLayout(goal_header)
+        self.daily_goal_bar = QProgressBar()
+        self.daily_goal_bar.setObjectName("goalProgress")
+        self.daily_goal_bar.setRange(0, 1000)
+        self.daily_goal_bar.setValue(0)
+        self.daily_goal_bar.setTextVisible(False)
+        self.daily_goal_bar.setFixedHeight(6)
+        goal_lay.addWidget(self.daily_goal_bar)
+        lay.addWidget(self.goal_card)
 
         self.week_card = QFrame()
         self.week_card.setObjectName("statCard")
@@ -1444,7 +1509,7 @@ class FocusWidget(QWidget):
         week_lay.setSpacing(4)
         week_header = QHBoxLayout()
         week_header.setContentsMargins(0, 0, 0, 0)
-        week_title = QLabel("Últimos 7 días")
+        week_title = QLabel(tr("Últimos 7 días"))
         week_title.setObjectName("statCaption")
         week_header.addWidget(week_title)
         week_header.addStretch(1)
@@ -1456,11 +1521,141 @@ class FocusWidget(QWidget):
         week_lay.addWidget(self.week_chart)
         lay.addWidget(self.week_card)
 
-        hint = QLabel("Se guarda al completar cada sesión de enfoque.")
+        # Distracciones más frecuentes
+        top_card = QFrame()
+        top_card.setObjectName("statCard")
+        top_lay = QVBoxLayout(top_card)
+        top_lay.setContentsMargins(10, 7, 10, 8)
+        top_lay.setSpacing(3)
+        top_title = QLabel(tr("Distracciones frecuentes"))
+        top_title.setObjectName("statCaption")
+        top_lay.addWidget(top_title)
+        self.top_distractions_layout = QVBoxLayout()
+        self.top_distractions_layout.setContentsMargins(0, 2, 0, 0)
+        self.top_distractions_layout.setSpacing(2)
+        top_lay.addLayout(self.top_distractions_layout)
+        lay.addWidget(top_card)
+
+        # Historial de sesiones
+        hist_card = QFrame()
+        hist_card.setObjectName("statCard")
+        hist_lay = QVBoxLayout(hist_card)
+        hist_lay.setContentsMargins(10, 7, 10, 8)
+        hist_lay.setSpacing(3)
+        hist_title = QLabel(tr("Historial de sesiones"))
+        hist_title.setObjectName("statCaption")
+        hist_lay.addWidget(hist_title)
+        self.history_layout = QVBoxLayout()
+        self.history_layout.setContentsMargins(0, 2, 0, 0)
+        self.history_layout.setSpacing(2)
+        hist_lay.addLayout(self.history_layout)
+        lay.addWidget(hist_card)
+
+        hint = QLabel(tr("Se guarda al completar cada sesión de enfoque."))
         hint.setObjectName("hintLabel")
         hint.setAlignment(Qt.AlignCenter)
         lay.addWidget(hint)
+        lay.addStretch(1)
+
+        scroll.setWidget(page)
+        outer_lay.addWidget(scroll)
         self.set_stats(0, 0, 0)
+        return outer
+
+    def _build_settings_page(self):
+        page = QWidget()
+        page.setObjectName("page")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 12, 0, 0)
+        lay.setSpacing(0)
+
+        appearance = QLabel(tr("Apariencia"))
+        appearance.setObjectName("groupLabel")
+        lay.addWidget(appearance)
+        lay.addSpacing(7)
+
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(8)
+        accent_label = QLabel(tr("Color de acento"))
+        accent_label.setObjectName("groupLabel")
+        accent_row.addWidget(accent_label)
+        accent_row.addStretch(1)
+        self._accent_group = QButtonGroup(self)
+        self._accent_group.setExclusive(True)
+        self._accent_buttons = {}
+        for key in theme.ACCENT_KEYS:
+            name_es, color = theme.ACCENTS[key]
+            swatch = QPushButton()
+            swatch.setObjectName("accentSwatch")
+            swatch.setCheckable(True)
+            swatch.setChecked(key == self._accent)
+            swatch.setFixedSize(24, 24)
+            swatch.setCursor(Qt.PointingHandCursor)
+            swatch.setFocusPolicy(Qt.NoFocus)
+            swatch.setToolTip(tr(name_es))
+            swatch.setStyleSheet(
+                "QPushButton { background: %s; border: 2px solid transparent; border-radius: 12px; padding: 0; }"
+                "QPushButton:checked { border: 2px solid %s; }" % (color, theme.c("text"))
+            )
+            swatch.clicked.connect(lambda _checked=False, k=key: self._on_accent_clicked(k))
+            self._accent_group.addButton(swatch)
+            self._accent_buttons[key] = swatch
+            accent_row.addWidget(swatch)
+        lay.addLayout(accent_row)
+        lay.addSpacing(14)
+
+        background_row = QHBoxLayout()
+        background_row.setSpacing(8)
+        background_label = QLabel(tr("Fondo"))
+        background_label.setObjectName("groupLabel")
+        background_row.addWidget(background_label)
+        background_row.addStretch(1)
+        self.background_combo = QComboBox()
+        for key in theme.BACKGROUND_KEYS:
+            self.background_combo.addItem(tr(theme.BACKGROUNDS[key]), key)
+        bg_idx = self.background_combo.findData(self._background)
+        if bg_idx >= 0:
+            self.background_combo.setCurrentIndex(bg_idx)
+        self.background_combo.setFixedWidth(130)
+        self.background_combo.setFocusPolicy(Qt.NoFocus)
+        self.background_combo.setCursor(Qt.PointingHandCursor)
+        self.background_combo.currentIndexChanged.connect(self._on_background_changed)
+        background_row.addWidget(self.background_combo)
+        lay.addLayout(background_row)
+        lay.addSpacing(14)
+
+        language_row = QHBoxLayout()
+        language_row.setSpacing(8)
+        language_label = QLabel(tr("Idioma"))
+        language_label.setObjectName("groupLabel")
+        language_row.addWidget(language_label)
+        language_row.addStretch(1)
+        self.language_combo = QComboBox()
+        self.language_combo.addItem("Español", "es")
+        self.language_combo.addItem("English", "en")
+        idx = self.language_combo.findData(self._language)
+        if idx >= 0:
+            self.language_combo.setCurrentIndex(idx)
+        self.language_combo.setFixedWidth(130)
+        self.language_combo.setFocusPolicy(Qt.NoFocus)
+        self.language_combo.setCursor(Qt.PointingHandCursor)
+        self.language_combo.currentIndexChanged.connect(self._on_language_changed)
+        language_row.addWidget(self.language_combo)
+        lay.addLayout(language_row)
+        lay.addSpacing(14)
+
+        self.spin_daily_goal = self._add_spin_row(
+            lay, tr("Meta diaria de enfoque"), "min", LIMITS["daily_goal_minutes"], self._daily_goal
+        )
+        self.spin_daily_goal.setSingleStep(15)
+        self.spin_daily_goal.valueChanged.connect(self._on_daily_goal_changed)
+        lay.addSpacing(8)
+
+        version = QLabel(tr("Versión {version} - Creado por Eduardo Ortega", version=APP_VERSION))
+        version.setObjectName("hintLabel")
+        version.setAlignment(Qt.AlignCenter)
+        lay.addWidget(version)
+        lay.addStretch(1)
         return page
 
     def _make_stat_card(self, caption):
@@ -1597,7 +1792,7 @@ class FocusWidget(QWidget):
         remove_btn.setObjectName("ruleRemove")
         remove_btn.setCursor(Qt.PointingHandCursor)
         remove_btn.setFocusPolicy(Qt.NoFocus)
-        remove_btn.setToolTip("Eliminar regla")
+        remove_btn.setToolTip(tr("Eliminar regla"))
         remove_btn.clicked.connect(lambda _checked=False, r=rule: self._remove_rule(r))
         row.addWidget(remove_btn, 0, Qt.AlignVCenter)
         return frame
@@ -1608,7 +1803,7 @@ class FocusWidget(QWidget):
         self._clear_layout(self.rules_list_layout)
         rules = self._active_rules()
         if not rules:
-            self.rules_list_layout.addWidget(self._placeholder("Sin reglas activas."))
+            self.rules_list_layout.addWidget(self._placeholder(tr("Sin reglas activas.")))
             return
         for rule in rules:
             is_app = self._is_app_rule(rule) if self._guard_mode == "whitelist" else (rule in self._blocked_apps)
@@ -1619,15 +1814,15 @@ class FocusWidget(QWidget):
             return
         count = len(self._active_rules())
         arrow = "\u25be" if self._rules_open else "\u25b8"
-        self.rules_toggle_btn.setText(f"Reglas activas ({count}) {arrow}")
+        self.rules_toggle_btn.setText(tr("Reglas activas ({count}) {arrow}", count=count, arrow=arrow))
         if self._guard_mode == "whitelist":
-            self.rule_input.setPlaceholderText("Sitio, ruta o programa.exe a permitir")
+            self.rule_input.setPlaceholderText(tr("Sitio, ruta o programa.exe a permitir"))
             self.presets_btn.setEnabled(False)
-            self.presets_btn.setToolTip("Los presets solo se aplican a la Lista Negra")
+            self.presets_btn.setToolTip(tr("Los presets solo se aplican a la Lista Negra"))
         else:
-            self.rule_input.setPlaceholderText("Sitio, ruta o programa.exe")
+            self.rule_input.setPlaceholderText(tr("Sitio, ruta o programa.exe"))
             self.presets_btn.setEnabled(True)
-            self.presets_btn.setToolTip("Añadir reglas rápidas a la Lista Negra")
+            self.presets_btn.setToolTip(tr("Añadir reglas rápidas a la Lista Negra"))
         self._render_rules()
 
     def _toggle_rules(self):
@@ -1697,7 +1892,7 @@ class FocusWidget(QWidget):
         if not entry:
             return
         self.rule_input.clear()
-        self._show_toast(f"\u2713 {entry} agregado")
+        self._show_toast("\u2713 " + tr("{entry} agregado", entry=entry))
 
     def _flash_added(self, button, entry):
         try:
@@ -1708,7 +1903,7 @@ class FocusWidget(QWidget):
                 button.setEnabled(False)
         except RuntimeError:
             pass
-        self._show_toast(f"\u2713 {entry} agregado")
+        self._show_toast("\u2713 " + tr("{entry} agregado", entry=entry))
         QTimer.singleShot(1500, self._rerender_after_add)
 
     def _rerender_after_add(self):
@@ -1768,15 +1963,15 @@ class FocusWidget(QWidget):
             self._blocked_sites = merged
             self.blocklistChanged.emit(list(self._blocked_sites))
         self._update_rules_ui()
-        self._show_toast(f"\u2713 {label} agregado")
+        self._show_toast("\u2713 " + tr("{entry} agregado", entry=tr(label)))
 
     def _tab_add_button(self, host, path, keyword, to_whitelist):
         default_rule = host or keyword
-        action_word = "Permitir" if to_whitelist else "Bloquear"
+        action_word = tr("Permitir") if to_whitelist else tr("Bloquear")
         tooltip = (
-            f"{action_word} dominio (la flecha permite ruta exacta o título)"
+            tr("{action} dominio (la flecha permite ruta exacta o título)", action=action_word)
             if host
-            else f"{action_word} título"
+            else tr("{action} título", action=action_word)
         )
         menu = QMenu(self)
 
@@ -1786,17 +1981,17 @@ class FocusWidget(QWidget):
         button = SplitAddButton(default_cb if default_rule else None, menu, tooltip)
         full = f"{host}/{path}" if host and path else ""
         if full:
-            action = menu.addAction("+ Ruta exacta")
+            action = menu.addAction(tr("+ Ruta exacta"))
             action.triggered.connect(
                 lambda _checked=False, b=button, r=full, w=to_whitelist: self._add_rule_from_button(b, r, w)
             )
         if keyword:
-            action = menu.addAction("+ Título")
+            action = menu.addAction(tr("+ Título"))
             action.triggered.connect(
                 lambda _checked=False, b=button, r=keyword, w=to_whitelist: self._add_rule_from_button(b, r, w)
             )
         if menu.isEmpty():
-            empty = menu.addAction("Sin opciones")
+            empty = menu.addAction(tr("Sin opciones"))
             empty.setEnabled(False)
         return button
 
@@ -1812,9 +2007,9 @@ class FocusWidget(QWidget):
             icon = exe_icon(item.get("path", ""))
             if mode_white:
                 if exe in self._whitelist:
-                    buttons = [("Permitido", None)]
+                    buttons = [(tr("Permitido"), None)]
                 else:
-                    button = QPushButton("+ Permitir")
+                    button = QPushButton(tr("+ Permitir"))
                     button.setObjectName("miniBtn")
                     button.setCursor(Qt.PointingHandCursor)
                     button.setFocusPolicy(Qt.NoFocus)
@@ -1824,9 +2019,9 @@ class FocusWidget(QWidget):
                     )
                     buttons = [button]
             elif exe in self._blocked_apps:
-                buttons = [("Bloqueado", None)]
+                buttons = [(tr("Bloqueado"), None)]
             else:
-                button = QPushButton("+ Bloquear")
+                button = QPushButton(tr("+ Bloquear"))
                 button.setObjectName("miniBtn")
                 button.setCursor(Qt.PointingHandCursor)
                 button.setFocusPolicy(Qt.NoFocus)
@@ -1840,9 +2035,9 @@ class FocusWidget(QWidget):
             for row in rows:
                 self.windows_layout.addWidget(row)
         elif self._scan_done:
-            self.windows_layout.addWidget(self._placeholder("No hay programas abiertos."))
+            self.windows_layout.addWidget(self._placeholder(tr("No hay programas abiertos.")))
         else:
-            self.windows_layout.addWidget(self._placeholder("Pulsa Actualizar para escanear."))
+            self.windows_layout.addWidget(self._placeholder(tr("Pulsa Actualizar para escanear.")))
         self._update_list_section_ui("windows")
 
     def _render_browser_tabs(self):
@@ -1860,32 +2055,32 @@ class FocusWidget(QWidget):
             if host:
                 if mode_white:
                     if host in self._whitelist:
-                        buttons = [("Permitido", None)]
+                        buttons = [(tr("Permitido"), None)]
                     else:
                         buttons = [self._tab_add_button(host, path, _title_keyword(title), True)]
                 else:
                     if host in self._blocked_sites:
-                        buttons = [("Bloqueado", None)]
+                        buttons = [(tr("Bloqueado"), None)]
                     else:
                         buttons = [self._tab_add_button(host, path, _title_keyword(title), False)]
                 sub = f"{browser} · {host}/{path}" if path else f"{browser} · {host}"
             else:
                 keyword = _title_keyword(title)
-                sub = f"{browser} · sin URL"
+                sub = f"{browser}{tr(' · sin URL')}"
                 if keyword:
                     is_allowed = keyword in self._whitelist
                     is_blocked = keyword in self._blocked_sites
                     if mode_white:
                         if is_allowed:
-                            buttons = [("Permitido", None)]
+                            buttons = [(tr("Permitido"), None)]
                         else:
                             buttons = [self._tab_add_button("", "", keyword, True)]
                     elif is_blocked:
-                        buttons = [("Bloqueado", None)]
+                        buttons = [(tr("Bloqueado"), None)]
                     else:
                         buttons = [self._tab_add_button("", "", keyword, False)]
                 else:
-                    buttons = [("Sin URL", None)]
+                    buttons = [(tr("Sin URL"), None)]
             rows.append(
                 self._list_row(self._elide(title, 182), self._elide(sub, 182, 10), buttons, icon)
             )
@@ -1893,16 +2088,16 @@ class FocusWidget(QWidget):
             for row in rows:
                 self.tabs_layout.addWidget(row)
         elif self._scan_done:
-            self.tabs_layout.addWidget(self._placeholder("No hay pestañas de navegador abiertas."))
+            self.tabs_layout.addWidget(self._placeholder(tr("No hay pestañas de navegador abiertas.")))
         else:
-            self.tabs_layout.addWidget(self._placeholder("Pulsa Actualizar para escanear."))
+            self.tabs_layout.addWidget(self._placeholder(tr("Pulsa Actualizar para escanear.")))
         self._update_list_section_ui("tabs")
 
     def _refresh_open(self):
         if self._scanner is not None and self._scanner.isRunning():
             return
         for button in (self.refresh_windows_btn, self.refresh_tabs_btn):
-            button.setText("Buscando…")
+            button.setText(tr("Buscando…"))
             button.setEnabled(False)
         scanner = OpenItemsScanner(self)
         scanner.scanned.connect(self._on_scanned)
@@ -1920,7 +2115,7 @@ class FocusWidget(QWidget):
 
     def _on_scan_finished(self):
         for button in (self.refresh_windows_btn, self.refresh_tabs_btn):
-            button.setText("Actualizar")
+            button.setText(tr("Actualizar"))
             button.setEnabled(True)
 
     def stop_scanner(self):
@@ -1963,18 +2158,18 @@ class FocusWidget(QWidget):
 
     def set_phase(self, phase):
         self._phase = phase
-        self.phase_label.setText("DESCANSO" if phase == "break" else "ENFOQUE")
+        self.phase_label.setText(tr("DESCANSO") if phase == "break" else tr("ENFOQUE"))
         self._update_colors()
 
     def set_running(self, running, can_resume=False):
         self._running = bool(running)
         self._can_resume = bool(can_resume)
         if running:
-            self.primary_btn.setText("Pausar")
+            self.primary_btn.setText(tr("Pausar"))
         elif can_resume:
-            self.primary_btn.setText("Reanudar")
+            self.primary_btn.setText(tr("Reanudar"))
         else:
-            self.primary_btn.setText("Iniciar")
+            self.primary_btn.setText(tr("Iniciar"))
         self._update_colors()
 
     def set_time(self, remaining, total):
@@ -1984,7 +2179,7 @@ class FocusWidget(QWidget):
         fraction = 0.0 if total <= 0 else max(0.0, min(1.0, 1.0 - remaining / total))
         self.progress.setValue(int(round(fraction * 1000)))
         if self._prebreak:
-            self.prebreak_label.setText(f"Descanso en {format_time(remaining)}")
+            self.prebreak_label.setText(tr("Descanso en {time}", time=format_time(remaining)))
         if self._compact:
             target = self._pill_width()
             if target != self.width():
@@ -2008,11 +2203,11 @@ class FocusWidget(QWidget):
         active = bool(active)
         if active == self._prebreak:
             if active:
-                self.prebreak_label.setText(f"Descanso en {format_time(remaining)}")
+                self.prebreak_label.setText(tr("Descanso en {time}", time=format_time(remaining)))
             return
         self._prebreak = active
         if active:
-            self.prebreak_label.setText(f"Descanso en {format_time(remaining)}")
+            self.prebreak_label.setText(tr("Descanso en {time}", time=format_time(remaining)))
             self.prebreak_banner.show()
         else:
             self.prebreak_banner.hide()
@@ -2025,7 +2220,7 @@ class FocusWidget(QWidget):
             return
         self._update_version = version
         tag = version if version.lower().startswith("v") else f"v{version}"
-        self.update_label.setText(f"Nueva versión {tag} disponible")
+        self.update_label.setText(tr("Nueva versión {tag} disponible", tag=tag))
         self.update_banner.show()
         self._animate_layout()
 
@@ -2036,10 +2231,39 @@ class FocusWidget(QWidget):
         if version:
             self.updateDismissed.emit(version)
 
-    def set_stats(self, today_minutes, streak_days, distractions_avoided, week=None):
+    def _format_session_time(self, timestamp, date_text):
+        dt = None
+        try:
+            dt = datetime.fromisoformat(str(timestamp))
+        except (TypeError, ValueError):
+            dt = None
+        if dt is None:
+            try:
+                dt = datetime.strptime(str(date_text), "%Y-%m-%d")
+            except (TypeError, ValueError):
+                return str(date_text or "")
+        if get_language() == "en":
+            return dt.strftime("%b %d, %H:%M")
+        return dt.strftime("%d/%m %H:%M")
+
+    def _session_summary(self, minutes, distractions):
+        count = max(0, int(distractions))
+        count_text = tr("{n} distracción" if count == 1 else "{n} distracciones", n=count)
+        return f"{format_focus_minutes(minutes)} · {count_text}"
+
+    def set_stats(
+        self,
+        today_minutes,
+        streak_days,
+        distractions_avoided,
+        week=None,
+        daily_goal=None,
+        top_distractions=None,
+        recent_sessions=None,
+    ):
         self.stat_today_value.setText(format_focus_minutes(today_minutes))
         days = int(streak_days)
-        self.stat_streak_value.setText("1 día" if days == 1 else f"{days} días")
+        self.stat_streak_value.setText(tr("1 día") if days == 1 else tr("{days} días", days=days))
         self.stat_distractions_value.setText(str(int(distractions_avoided)))
         week = week or []
         self.week_chart.set_week(week)
@@ -2051,7 +2275,69 @@ class FocusWidget(QWidget):
                 total += max(0.0, float(item.get("minutes", 0)))
             except (TypeError, ValueError):
                 pass
-        self.week_total_label.setText(f"Total: {format_focus_minutes(total)}")
+        self.week_total_label.setText(tr("Total: {value}", value=format_focus_minutes(total)))
+
+        goal = int(daily_goal if daily_goal is not None else self._daily_goal)
+        goal = max(1, goal)
+        try:
+            today_value = max(0.0, float(today_minutes))
+        except (TypeError, ValueError):
+            today_value = 0.0
+        fraction = max(0.0, min(1.0, today_value / float(goal)))
+        self.daily_goal_bar.setValue(int(round(fraction * 1000)))
+        reached = today_value >= goal - 1e-9
+        self.daily_goal_label.setText(f"{format_focus_minutes(today_value)} / {format_focus_minutes(goal)}" + ("  \u2713" if reached else ""))
+        self.goal_card.setToolTip(tr("Meta cumplida ✓") if reached else "")
+
+        self._clear_layout(self.top_distractions_layout)
+        top_distractions = top_distractions or []
+        if not top_distractions:
+            self.top_distractions_layout.addWidget(self._placeholder(tr("No hay distracciones registradas.")))
+        else:
+            for entry in top_distractions[:3]:
+                if not isinstance(entry, dict):
+                    continue
+                rule = str(entry.get("rule", ""))
+                count = int(entry.get("count", 0) or 0)
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(6)
+                name_label = QLabel(self._elide(rule, 228, 11))
+                name_label.setObjectName("listTitle")
+                name_label.setToolTip(rule)
+                row.addWidget(name_label, 1)
+                count_label = QLabel(f"\u00d7{count}")
+                count_label.setObjectName("listSub")
+                row.addWidget(count_label)
+                self.top_distractions_layout.addLayout(row)
+
+        self._clear_layout(self.history_layout)
+        recent_sessions = recent_sessions or []
+        if not recent_sessions:
+            self.history_layout.addWidget(self._placeholder(tr("No hay sesiones todavía.")))
+        else:
+            for entry in recent_sessions[:5]:
+                if not isinstance(entry, dict):
+                    continue
+                when_text = self._format_session_time(entry.get("timestamp"), entry.get("date"))
+                try:
+                    minutes = float(entry.get("duration_minutes", 0) or 0)
+                except (TypeError, ValueError):
+                    minutes = 0.0
+                try:
+                    distractions = int(entry.get("distractions", 0) or 0)
+                except (TypeError, ValueError):
+                    distractions = 0
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(6)
+                when_label = QLabel(when_text)
+                when_label.setObjectName("listTitle")
+                row.addWidget(when_label, 1)
+                summary_label = QLabel(self._session_summary(minutes, distractions))
+                summary_label.setObjectName("listSub")
+                row.addWidget(summary_label)
+                self.history_layout.addLayout(row)
 
     def set_volume_percent(self, percent):
         percent = max(0, min(100, int(percent)))
@@ -2063,7 +2349,7 @@ class FocusWidget(QWidget):
     def set_muted(self, muted, emit=False):
         self._muted = bool(muted)
         self.mute_btn.setText("\U0001f507" if self._muted else "\U0001f50a")
-        self.mute_btn.setToolTip("Activar sonido" if self._muted else "Silenciar")
+        self.mute_btn.setToolTip(tr("Activar sonido") if self._muted else tr("Silenciar"))
         if emit:
             self.mutedToggled.emit(self._muted)
 
@@ -2103,7 +2389,7 @@ class FocusWidget(QWidget):
             return "break"
         if self._running:
             return "focus"
-        if self._can_resume or self.primary_btn.text() in ("Pausar", "Reanudar"):
+        if self._can_resume or self.primary_btn.text() in (tr("Pausar"), tr("Reanudar")):
             return "paused"
         return "idle"
 
@@ -2122,6 +2408,17 @@ class FocusWidget(QWidget):
         return self._guard_mode
 
     # ------------------------------------------------------------------ perfiles
+    _BUILTIN_PROFILES = ("Personalizado", "Estudio Profundo", "Trabajo Normal", "Libre")
+
+    def _profile_label(self, name):
+        return tr(name) if name in self._BUILTIN_PROFILES else name
+
+    def _profile_key(self, label):
+        for name in self._BUILTIN_PROFILES:
+            if tr(name) == label:
+                return name
+        return label
+
     def _refresh_profile_combo(self):
         names = list(self._profiles.keys())
         active = self._active_profile or "Personalizado"
@@ -2129,10 +2426,13 @@ class FocusWidget(QWidget):
             names.append(active)
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
-        self.profile_combo.addItems(names)
-        self.profile_combo.setCurrentText(active)
+        for name in names:
+            self.profile_combo.addItem(self._profile_label(name))
+        self.profile_combo.setCurrentText(self._profile_label(active))
         self.profile_combo.blockSignals(False)
-        self.profile_combo.setToolTip(f"Perfil: {active} (se guarda automáticamente)")
+        self.profile_combo.setToolTip(
+            tr("Perfil: {name} (se guarda automáticamente)", name=self._profile_label(active))
+        )
 
     def set_profiles(self, profiles, active):
         self._profiles = dict(profiles or {})
@@ -2140,6 +2440,7 @@ class FocusWidget(QWidget):
         self._refresh_profile_combo()
 
     def _on_profile_selected(self, name):
+        name = self._profile_key(name)
         if not name or name == self._active_profile:
             return
         if name not in self._profiles:
@@ -2149,11 +2450,11 @@ class FocusWidget(QWidget):
 
     def _show_profile_menu(self):
         menu = QMenu(self)
-        new_action = menu.addAction("Nuevo perfil…")
+        new_action = menu.addAction(tr("Nuevo perfil…"))
         new_action.triggered.connect(self._on_new_profile)
-        rename_action = menu.addAction("Renombrar…")
+        rename_action = menu.addAction(tr("Renombrar…"))
         rename_action.triggered.connect(self._on_rename_profile)
-        delete_action = menu.addAction("Eliminar")
+        delete_action = menu.addAction(tr("Eliminar"))
         delete_action.setEnabled(self._active_profile in self._profiles and len(self._profiles) > 1)
         delete_action.triggered.connect(self._on_delete_profile)
         menu.exec(self.profile_menu_btn.mapToGlobal(QPoint(0, self.profile_menu_btn.height())))
@@ -2200,36 +2501,36 @@ class FocusWidget(QWidget):
         return self._exec_top_dialog(box) == QMessageBox.Yes
 
     def _on_new_profile(self):
-        name, ok = self._prompt_text("Nuevo perfil", "Nombre del perfil:")
+        name, ok = self._prompt_text(tr("Nuevo perfil"), tr("Nombre del perfil:"))
         if not ok:
             return
         name = name.strip()[:40]
         if not name:
             return
         if name in self._profiles:
-            self._show_warning("Nuevo perfil", "Ya existe un perfil con ese nombre.")
+            self._show_warning(tr("Nuevo perfil"), tr("Ya existe un perfil con ese nombre."))
             return
         self.profileCreateRequested.emit(name)
 
     def _on_rename_profile(self):
         old = self._active_profile
-        new, ok = self._prompt_text("Renombrar perfil", "Nuevo nombre:", old)
+        new, ok = self._prompt_text(tr("Renombrar perfil"), tr("Nuevo nombre:"), old)
         if not ok:
             return
         new = new.strip()[:40]
         if not new or new == old:
             return
         if new in self._profiles:
-            self._show_warning("Renombrar perfil", "Ya existe un perfil con ese nombre.")
+            self._show_warning(tr("Renombrar perfil"), tr("Ya existe un perfil con ese nombre."))
             return
         self.profileRenameRequested.emit(old, new)
 
     def _on_delete_profile(self):
         name = self._active_profile
         if name not in self._profiles or len(self._profiles) <= 1:
-            self._show_info("Eliminar perfil", "Debe quedar al menos un perfil.")
+            self._show_info(tr("Eliminar perfil"), tr("Debe quedar al menos un perfil."))
             return
-        if self._ask_question("Eliminar perfil", f"¿Eliminar el perfil '{name}'?"):
+        if self._ask_question(tr("Eliminar perfil"), tr("¿Eliminar el perfil '{name}'?", name=self._profile_label(name))):
             self.profileDeleteRequested.emit(name)
 
     def reload_from_config(self, cfg):
@@ -2275,6 +2576,14 @@ class FocusWidget(QWidget):
         self.goal_edit.blockSignals(True)
         self.goal_edit.setText(self._goal)
         self.goal_edit.blockSignals(False)
+        try:
+            self._daily_goal = max(15, min(720, int(cfg.get("daily_goal_minutes", self._daily_goal) or self._daily_goal)))
+        except (TypeError, ValueError):
+            pass
+        if hasattr(self, "spin_daily_goal"):
+            self.spin_daily_goal.blockSignals(True)
+            self.spin_daily_goal.setValue(self._daily_goal)
+            self.spin_daily_goal.blockSignals(False)
         self._refresh_profile_combo()
         self._update_goal_display()
         self._update_rules_ui()
@@ -2409,7 +2718,7 @@ class FocusWidget(QWidget):
             return DOT_COLORS["break"]
         if self._running:
             return DOT_COLORS["running"]
-        if self._can_resume or self.primary_btn.text() in ("Pausar", "Reanudar"):
+        if self._can_resume or self.primary_btn.text() in (tr("Pausar"), tr("Reanudar")):
             return DOT_COLORS["paused"]
         return DOT_COLORS["idle"]
 
@@ -2419,13 +2728,13 @@ class FocusWidget(QWidget):
         self.pill_avatar.set_state(state)
         self.avatar.setToolTip(
             {
-                "alert": "Distracción detectada",
-                "prebreak": "Pre-descanso",
-                "break": "Descanso",
-                "focus": "Enfoque",
-                "paused": "En pausa",
-                "idle": "Listo",
-            }.get(state, "Enfoque")
+                "alert": tr("Distracción detectada"),
+                "prebreak": tr("Pre-descanso"),
+                "break": tr("Descanso"),
+                "focus": tr("Enfoque"),
+                "paused": tr("En pausa"),
+                "idle": tr("Listo"),
+            }.get(state, tr("Enfoque"))
         )
         if self._alert:
             progress_color = "#ff5a5f"
@@ -2434,15 +2743,15 @@ class FocusWidget(QWidget):
         elif self._phase == "break":
             progress_color = "#ff8a5c"
         else:
-            progress_color = "#6c8cff"
+            progress_color = theme.c("accent")
         self.progress.setStyleSheet(_progress_style(progress_color))
         self.update()
 
     def _update_pill_tooltip(self):
         percent = int(round(self._pill_opacity * 100))
-        tip = f"Opacidad {percent}% · usa la rueda del ratón para ajustarla"
+        tip = tr("Opacidad {percent}% · usa la rueda del ratón para ajustarla", percent=percent)
         if self._goal:
-            tip = f"Objetivo: {self._goal}\n" + tip
+            tip = tr("Objetivo: {goal}\n{rest}", goal=self._goal, rest=tip)
         self.pill_content.setToolTip(tip)
 
     # ------------------------------------------------------------------ interna
@@ -2529,16 +2838,84 @@ class FocusWidget(QWidget):
     def _on_mute_clicked(self):
         self.set_muted(not self._muted, emit=True)
 
+    def _on_accent_clicked(self, key):
+        if key not in theme.ACCENTS or key == self._accent:
+            return
+        self.apply_accent(key)
+        self.accentChanged.emit(self._accent)
+
+    def _style_accent_swatches(self):
+        border = theme.c("text")
+        for key, swatch in getattr(self, "_accent_buttons", {}).items():
+            color = theme.ACCENTS[key][1]
+            swatch.setStyleSheet(
+                "QPushButton { background: %s; border: 2px solid transparent; border-radius: 12px; padding: 0; }"
+                "QPushButton:checked { border: 2px solid %s; }" % (color, border)
+            )
+            swatch.blockSignals(True)
+            swatch.setChecked(key == self._accent)
+            swatch.blockSignals(False)
+
+    def _apply_theme(self):
+        self.setStyleSheet(theme.apply(STYLE))
+        self.pill_goal_label.setStyleSheet(f"color: {theme.c('pill_text')};")
+        self._style_accent_swatches()
+        for edit in self.findChildren(QLineEdit):
+            if edit.isClearButtonEnabled():
+                button = edit.findChild(QToolButton)
+                if button is not None:
+                    button.setIcon(clear_button_icon())
+        self._update_colors()
+        if hasattr(self, "week_chart"):
+            self.week_chart.update()
+        self.avatar.update()
+        self.pill_avatar.update()
+        self.update()
+
+    def apply_accent(self, key):
+        theme.set_accent(key)
+        self._accent = theme.current_accent()
+        self._apply_theme()
+
+    def apply_background(self, key):
+        theme.set_background(key)
+        self._background = theme.current_background()
+        self._apply_theme()
+
+    def _on_background_changed(self, index):
+        key = self.background_combo.itemData(index)
+        if not key or key == self._background:
+            return
+        self.apply_background(key)
+        self.backgroundChanged.emit(self._background)
+
+    def _on_language_changed(self, index):
+        code = self.language_combo.itemData(index)
+        if not code or code == self._language:
+            return
+        self.languageChanged.emit(code)
+        self._show_toast(tr("Idioma guardado. Reinicia Focus para aplicarlo."))
+
+    def _on_daily_goal_changed(self, value):
+        self._daily_goal = max(15, min(720, int(value)))
+        self.dailyGoalChanged.emit(self._daily_goal)
+
     # ------------------------------------------------------------------ eventos
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         if self._alert:
-            bg, border, width = BG_ALERT, BORDER_ALERT, 1.8
+            bg = QColor(theme.c("bg_alert"))
+            border = QColor(theme.c("border_alert"))
+            width = 1.8
         elif self._prebreak:
-            bg, border, width = BG_WARN, BORDER_WARN, 1.8
+            bg = QColor(theme.c("banner_bg"))
+            border = QColor(theme.c("border_warn"))
+            width = 1.8
         else:
-            bg, border, width = BG_COLOR, BORDER_COLOR, 1.0
+            bg = QColor(theme.c("bg"))
+            border = QColor(theme.c("border"))
+            width = 1.0
         if self._compact:
             rect = QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8)
             path = QPainterPath()

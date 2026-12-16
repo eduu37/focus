@@ -12,7 +12,8 @@ Temporizador de enfoque para Windows, con una cápsula flotante siempre visible,
 - **Modo Compromiso**: mientras enfocas, evita salir de la app y bloquea ventanas de navegación privada.
 - **Descansos a pantalla completa**: cubren todos tus monitores. Hay un desbloqueo de emergencia que pide mantener presionado 5 segundos.
 - **Atajos globales**: `Ctrl+Alt+S` inicia o pausa, `Ctrl+Alt+P` cambia entre cápsula y panel.
-- **Estadísticas**: enfoque de hoy, racha, distracciones evitadas y un gráfico de los últimos 7 días. Todo queda en tu equipo.
+- **Estadísticas**: enfoque de hoy, racha, distracciones evitadas, meta diaria con progreso, gráfico de los últimos 7 días, historial de sesiones y las distracciones más frecuentes. Todo queda en tu equipo.
+- **Ajustes**: color de acento (6 opciones), fondo (Negro o Pastel), idioma (Español / English) y meta diaria de enfoque.
 
 ## Descargar
 
@@ -49,9 +50,9 @@ La versión actual está en `updater.py` (`APP_VERSION`). Al arrancar, y luego c
 
 Para publicar una versión nueva:
 
-1. Cambia `APP_VERSION` en `updater.py` (por ejemplo, a `"1.2.0"`).
-2. Sube los cambios y crea una etiqueta: `git tag v1.2.0 && git push --tags`.
-3. El flujo **Actions → Release Focus** compila el `.exe` y crea el Release con el nombre `v1.2.0`.
+1. Cambia `APP_VERSION` en `updater.py` (por ejemplo, a `"1.3.0"`).
+2. Sube los cambios y crea una etiqueta: `git tag v1.3.0 && git push --tags`.
+3. El flujo **Actions → Release Focus** compila el `.exe` y crea el Release con el nombre `v1.3.0`.
 
 Los usuarios con una versión anterior verán el aviso automáticamente. También funciona si el Release se crea a mano, siempre que la etiqueta sea mayor que `APP_VERSION`.
 
@@ -78,6 +79,8 @@ Este proyecto usa la licencia [MIT](LICENSE). Puedes usar, copiar, modificar y c
 | `hotkeys.py` | Atajos globales de teclado. |
 | `config.py` | Ajustes y perfiles en `config.json`. |
 | `stats.py` | Estadísticas en `stats.json`. |
+| `i18n.py` | Traducciones de la interfaz (Español / English). |
+| `theme.py` | Paletas de color de acento y fondos (Negro / Pastel). |
 | `audio.py` | Sonidos de la app. |
 | `favicons.py` | Iconos de los sitios. |
 | `updater.py` | Versión actual y aviso de actualizaciones. |

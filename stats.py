@@ -15,6 +15,26 @@ def _parse_date(value):
         return None
 
 
+def _clean_distraction_rules(value):
+    """Normaliza el conteo de reglas que causaron distracciones: {regla: veces}."""
+    if not isinstance(value, dict):
+        return {}
+    rules = {}
+    for key, count in value.items():
+        name = str(key or "").strip()[:80]
+        if not name:
+            continue
+        try:
+            number = int(count)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            rules[name] = min(number, 100000)
+        if len(rules) >= 40:
+            break
+    return rules
+
+
 def load_stats():
     data = {"sessions": []}
     try:
@@ -42,6 +62,7 @@ def load_stats():
                 "timestamp": str(item.get("timestamp", "")),
                 "duration_minutes": round(duration, 1),
                 "distractions": distractions,
+                "distraction_rules": _clean_distraction_rules(item.get("distraction_rules")),
             }
         )
     data["sessions"] = sessions
@@ -57,7 +78,7 @@ def save_stats(data):
         return False
 
 
-def record_session(duration_minutes, distractions, when=None):
+def record_session(duration_minutes, distractions, when=None, distraction_rules=None):
     """Añade una sesión completada y guarda stats.json. Devuelve los datos actualizados."""
     when = when or datetime.now()
     data = load_stats()
@@ -67,6 +88,7 @@ def record_session(duration_minutes, distractions, when=None):
             "timestamp": when.isoformat(timespec="seconds"),
             "duration_minutes": round(max(0.0, float(duration_minutes)), 1),
             "distractions": max(0, int(distractions)),
+            "distraction_rules": _clean_distraction_rules(distraction_rules),
         }
     )
     save_stats(data)
@@ -81,7 +103,11 @@ def compute_summary(data, today=None):
     distractions_total = 0
     days = set()
     by_day = {}
+    rule_counts = {}
+    history = []
     for item in sessions:
+        if not isinstance(item, dict):
+            continue
         day = _parse_date(item.get("date"))
         if day is None:
             continue
@@ -90,13 +116,25 @@ def compute_summary(data, today=None):
             minutes = max(0.0, float(item.get("duration_minutes", 0)))
         except (TypeError, ValueError):
             minutes = 0.0
+        try:
+            distractions = max(0, int(item.get("distractions", 0)))
+        except (TypeError, ValueError):
+            distractions = 0
         by_day[day] = by_day.get(day, 0.0) + minutes
         if day == today:
             today_minutes += minutes
-        try:
-            distractions_total += int(item.get("distractions", 0))
-        except (TypeError, ValueError):
-            pass
+        distractions_total += distractions
+        timestamp = str(item.get("timestamp", "") or "")
+        for rule, count in _clean_distraction_rules(item.get("distraction_rules")).items():
+            rule_counts[rule] = rule_counts.get(rule, 0) + count
+        history.append(
+            {
+                "date": day.isoformat(),
+                "timestamp": timestamp,
+                "duration_minutes": round(minutes, 1),
+                "distractions": distractions,
+            }
+        )
 
     # La racha cuenta desde hoy; si hoy aún no hay sesiones, desde ayer.
     cursor = today if today in days else today - timedelta(days=1)
@@ -110,10 +148,22 @@ def compute_summary(data, today=None):
         day = today - timedelta(days=offset)
         week.append({"date": day.isoformat(), "minutes": round(by_day.get(day, 0.0), 1)})
 
+    top_distractions = [
+        {"rule": rule, "count": count}
+        for rule, count in sorted(rule_counts.items(), key=lambda pair: (-pair[1], pair[0].lower()))[:5]
+    ]
+    recent_sessions = sorted(
+        reversed(history),
+        key=lambda entry: (entry.get("timestamp") or entry.get("date") or ""),
+        reverse=True,
+    )[:6]
+
     return {
         "today_minutes": round(today_minutes, 1),
         "streak_days": streak,
         "distractions_avoided": distractions_total,
         "sessions": len(sessions),
         "week": week,
+        "top_distractions": top_distractions,
+        "recent_sessions": recent_sessions,
     }

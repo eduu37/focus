@@ -22,7 +22,12 @@ LIMITS = {
     "long_break_every": (1, 12),
     "prebreak_seconds": (0, 120),
     "grace_seconds": (1, 60),
+    "daily_goal_minutes": (15, 720),
 }
+
+LANGUAGES = ("es", "en")
+ACCENT_NAMES = ("blue", "violet", "green", "pink", "amber", "cyan")
+BACKGROUND_NAMES = ("dark", "pastel")
 
 TAB_ACTIONS = ("close", "switch", "warn")
 APP_ACTIONS = ("minimize", "close")
@@ -138,6 +143,10 @@ DEFAULTS = {
     "commitment_mode": False,
     "active_profile": "Personalizado",
     "dismissed_update": "",
+    "language": "es",
+    "accent": "blue",
+    "background": "dark",
+    "daily_goal_minutes": 120,
 }
 
 
@@ -320,6 +329,9 @@ def load_config():
     active = str(cfg.get("active_profile", "") or "").strip()
     cfg["active_profile"] = active if active in cfg["profiles"] else "Personalizado"
     cfg["dismissed_update"] = str(cfg.get("dismissed_update", "") or "").strip()[:40]
+    cfg["language"] = _clean_choice(cfg.get("language"), LANGUAGES, DEFAULTS["language"])
+    cfg["accent"] = _clean_choice(cfg.get("accent"), ACCENT_NAMES, DEFAULTS["accent"])
+    cfg["background"] = _clean_choice(cfg.get("background"), BACKGROUND_NAMES, DEFAULTS["background"])
     return cfg
 
 
@@ -344,6 +356,9 @@ def save_config(cfg):
     active = str(cfg.get("active_profile", "") or "").strip()
     data["active_profile"] = active if active in profiles else "Personalizado"
     data["dismissed_update"] = str(cfg.get("dismissed_update", "") or "").strip()[:40]
+    data["language"] = _clean_choice(cfg.get("language"), LANGUAGES, DEFAULTS["language"])
+    data["accent"] = _clean_choice(cfg.get("accent"), ACCENT_NAMES, DEFAULTS["accent"])
+    data["background"] = _clean_choice(cfg.get("background"), BACKGROUND_NAMES, DEFAULTS["background"])
     try:
         with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)

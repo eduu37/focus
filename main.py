@@ -24,8 +24,10 @@ from guard import (
     send_tab_action,
 )
 from hotkeys import HotkeyFilter
+from i18n import set_language, tr
 from lock_screen import LockScreen
 from stats import compute_summary, load_stats, record_session
+import theme
 from ui import FocusWidget, format_time, make_app_icon
 from updater import APP_VERSION, RELEASES_PAGE, UpdateChecker
 
@@ -50,6 +52,9 @@ class AppController(QObject):
         super().__init__()
         self.app = app
         self.cfg = load_config()
+        set_language(self.cfg.get("language", "es"))
+        theme.set_accent(self.cfg.get("accent", "blue"))
+        theme.set_background(self.cfg.get("background", "dark"))
         self.audio = AudioManager(self.cfg)
 
         self.phase = "focus"  # "focus" | "break"
@@ -71,6 +76,7 @@ class AppController(QObject):
         self._last_alert_text = ""
         self._prebreak = False
         self.distractions_count = 0
+        self.distraction_rules = {}
 
         self.widget = FocusWidget(self.cfg)
         self.guard = FocusGuard(
@@ -121,6 +127,10 @@ class AppController(QObject):
         self.widget.volumeChanged.connect(self._on_volume_changed)
         self.widget.mutedToggled.connect(self._on_muted_toggled)
         self.widget.pillOpacityChanged.connect(self._on_pill_opacity_changed)
+        self.widget.accentChanged.connect(self._on_accent_changed)
+        self.widget.backgroundChanged.connect(self._on_background_changed)
+        self.widget.languageChanged.connect(self._on_language_changed)
+        self.widget.dailyGoalChanged.connect(self._on_daily_goal_changed)
         self.widget.updateDownloadRequested.connect(self._on_update_download)
         self.widget.updateDismissed.connect(self._on_update_dismissed)
         self.guard.distractionChanged.connect(self._on_distraction)
@@ -167,18 +177,18 @@ class AppController(QObject):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         menu = QMenu()
-        menu.setStyleSheet(TRAY_MENU_STYLE)
-        self.tray_start_action = QAction("Iniciar", menu)
+        menu.setStyleSheet(theme.apply(TRAY_MENU_STYLE))
+        self.tray_start_action = QAction(tr("Iniciar"), menu)
         self.tray_start_action.triggered.connect(self.toggle_start)
         menu.addAction(self.tray_start_action)
-        self.tray_visibility_action = QAction("Ocultar widget", menu)
+        self.tray_visibility_action = QAction(tr("Ocultar widget"), menu)
         self.tray_visibility_action.triggered.connect(self.toggle_widget_visibility)
         menu.addAction(self.tray_visibility_action)
-        self.tray_profile_menu = menu.addMenu("Perfil")
-        self.tray_profile_menu.setStyleSheet(TRAY_MENU_STYLE)
+        self.tray_profile_menu = menu.addMenu(tr("Perfil"))
+        self.tray_profile_menu.setStyleSheet(theme.apply(TRAY_MENU_STYLE))
         self._rebuild_tray_profiles()
         menu.addSeparator()
-        self.tray_quit_action = QAction("Salir", menu)
+        self.tray_quit_action = QAction(tr("Salir"), menu)
         self.tray_quit_action.triggered.connect(self.quit)
         menu.addAction(self.tray_quit_action)
         self.tray_menu = menu
@@ -193,8 +203,10 @@ class AppController(QObject):
             return
         self.tray_profile_menu.clear()
         active = self.cfg.get("active_profile", "")
+        builtins = ("Personalizado", "Estudio Profundo", "Trabajo Normal", "Libre")
         for name in self.cfg.get("profiles", {}):
-            action = QAction(name, self.tray_profile_menu)
+            label = tr(name) if name in builtins else name
+            action = QAction(label, self.tray_profile_menu)
             action.setCheckable(True)
             action.setChecked(name == active)
             action.triggered.connect(lambda _checked=False, n=name: self.apply_profile(n))
@@ -211,19 +223,19 @@ class AppController(QObject):
     def _update_tray(self):
         if self.tray is None:
             return
-        label = "Descanso" if self.phase == "break" else "Enfoque"
+        label = tr("Descanso") if self.phase == "break" else tr("Enfoque")
         self.tray.setToolTip(f"Focus · {label} · {format_time(self.remaining)}")
         if self.running:
-            self.tray_start_action.setText("Pausar")
+            self.tray_start_action.setText(tr("Pausar"))
         elif self._started:
-            self.tray_start_action.setText("Reanudar")
+            self.tray_start_action.setText(tr("Reanudar"))
         else:
-            self.tray_start_action.setText("Iniciar")
-        self.tray_visibility_action.setText("Ocultar widget" if self.widget.isVisible() else "Mostrar widget")
+            self.tray_start_action.setText(tr("Iniciar"))
+        self.tray_visibility_action.setText(tr("Ocultar widget") if self.widget.isVisible() else tr("Mostrar widget"))
         if self.tray_quit_action is not None:
             locked = self._commitment_active()
             self.tray_quit_action.setEnabled(not locked)
-            self.tray_quit_action.setText("Salir (bloqueado)" if locked else "Salir")
+            self.tray_quit_action.setText(tr("Salir (bloqueado)") if locked else tr("Salir"))
 
     def show_widget(self, activate=True):
         if self.lock.is_active:
@@ -324,6 +336,7 @@ class AppController(QObject):
                 self.total = float(self.cfg["focus_minutes"] * 60)
                 self.remaining = float(self.total)
                 self.distractions_count = 0
+                self.distraction_rules = {}
                 new_session = True
         self.running = True
         self._started = True
@@ -360,6 +373,7 @@ class AppController(QObject):
         self.running = False
         self._started = False
         self.distractions_count = 0
+        self.distraction_rules = {}
         self.focus_cycles = 0
         self.total = float(self.cfg["focus_minutes"] * 60)
         self.remaining = float(self.total)
@@ -459,8 +473,13 @@ class AppController(QObject):
     def _record_completed_focus(self):
         duration_minutes = self.total / 60.0
         self.focus_cycles += 1
-        data = record_session(duration_minutes, self.distractions_count)
+        data = record_session(
+            duration_minutes,
+            self.distractions_count,
+            distraction_rules=self.distraction_rules,
+        )
         self.distractions_count = 0
+        self.distraction_rules = {}
         self._show_stats(data)
 
     def _show_stats(self, data=None):
@@ -471,6 +490,9 @@ class AppController(QObject):
             summary["streak_days"],
             summary["distractions_avoided"],
             summary.get("week", []),
+            daily_goal=self.cfg.get("daily_goal_minutes", 120),
+            top_distractions=summary.get("top_distractions", []),
+            recent_sessions=summary.get("recent_sessions", []),
         )
 
     # ------------------------------------------------------------------ Focus Guard: advertencia + acción
@@ -478,18 +500,18 @@ class AppController(QObject):
         kind, action, rule = self._alert_kind, self._alert_action, self._alert_rule
         white = self._alert_mode == "whitelist"
         if kind == "private":
-            prefix = "Ventana privada bloqueada."
-            verb = "Cerrando" if action == "close" else "Minimizando"
+            prefix = tr("Ventana privada bloqueada.")
+            verb = tr("Cerrando") if action == "close" else tr("Minimizando")
         elif kind == "app":
-            prefix = f"Programa no permitido: {rule}." if white else f"Programa bloqueado: {rule}."
-            verb = "Cerrando" if action == "close" else "Minimizando"
+            prefix = tr("Programa no permitido: {rule}.", rule=rule) if white else tr("Programa bloqueado: {rule}.", rule=rule)
+            verb = tr("Cerrando") if action == "close" else tr("Minimizando")
         else:
-            prefix = "Pestaña no permitida." if white else "Pestaña distraída detectada."
+            prefix = tr("Pestaña no permitida.") if white else tr("Pestaña distraída detectada.")
             if action == "warn":
-                return f"{prefix} {rule}. Solo advertencia."
-            verb = "Cerrando" if action == "close" else "Cambiando"
+                return tr("{prefix} {rule}. Solo advertencia.", prefix=prefix, rule=rule)
+            verb = tr("Cerrando") if action == "close" else tr("Cambiando")
         seconds = int(seconds_left if seconds_left is not None else max(1, math.ceil(self._grace_deadline - time.monotonic())))
-        return f"{prefix} {verb} en {max(1, seconds)}s…"
+        return tr("{prefix} {verb} en {seconds}s…", prefix=prefix, verb=verb, seconds=max(1, seconds))
 
     def _show_alert_state(self):
         text = self._alert_text()
@@ -545,6 +567,9 @@ class AppController(QObject):
         self._alert_kind = kind
         self._alert_action = action
         self.distractions_count += 1
+        rule_key = str(matched or detail or "").strip()[:80]
+        if rule_key:
+            self.distraction_rules[rule_key] = self.distraction_rules.get(rule_key, 0) + 1
         self.audio.play("distraction")
         self._last_alert_text = ""
         self._grace_deadline = time.monotonic() + max(1, int(self.cfg["grace_seconds"]))
@@ -780,6 +805,40 @@ class AppController(QObject):
         self.cfg["pill_opacity"] = max(35, min(100, int(percent))) / 100.0
         self.save_timer.start()
 
+    def _refresh_tray_theme(self):
+        if self.tray is not None:
+            self.tray.setIcon(make_app_icon())
+        for menu in (self.tray_menu, self.tray_profile_menu):
+            if menu is not None:
+                menu.setStyleSheet(theme.apply(TRAY_MENU_STYLE))
+        self.lock.apply_accent()
+
+    def _on_accent_changed(self, key):
+        if key in theme.ACCENTS:
+            theme.set_accent(key)
+        self.cfg["accent"] = theme.current_accent()
+        self.save_timer.start()
+        self._refresh_tray_theme()
+
+    def _on_background_changed(self, key):
+        if key in theme.BACKGROUNDS:
+            theme.set_background(key)
+        self.cfg["background"] = theme.current_background()
+        self.save_timer.start()
+        self._refresh_tray_theme()
+
+    def _on_language_changed(self, code):
+        code = str(code or "es")
+        if code not in ("es", "en"):
+            code = "es"
+        self.cfg["language"] = code
+        save_config(self.cfg)
+
+    def _on_daily_goal_changed(self, minutes):
+        self.cfg["daily_goal_minutes"] = max(15, min(720, int(minutes)))
+        save_config(self.cfg)
+        self._show_stats()
+
     # ------------------------------------------------------------------ actualizaciones
     def _on_update_available(self, version, url):
         self.update_url = url or RELEASES_PAGE
@@ -790,7 +849,7 @@ class AppController(QObject):
             self._notified_update = version
             self.tray.showMessage(
                 "Focus",
-                f"Nueva versión {version} disponible. Abre Focus para descargarla.",
+                tr("Nueva versión {version} disponible. Abre Focus para descargarla.", version=version),
                 QSystemTrayIcon.Information,
                 8000,
             )
