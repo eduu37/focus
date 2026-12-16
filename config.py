@@ -137,6 +137,7 @@ DEFAULTS = {
     "goal": "",
     "commitment_mode": False,
     "active_profile": "Personalizado",
+    "dismissed_update": "",
 }
 
 
@@ -318,6 +319,7 @@ def load_config():
     cfg["profiles"] = clean_profiles(stored.get("profiles") if isinstance(stored, dict) else None)
     active = str(cfg.get("active_profile", "") or "").strip()
     cfg["active_profile"] = active if active in cfg["profiles"] else "Personalizado"
+    cfg["dismissed_update"] = str(cfg.get("dismissed_update", "") or "").strip()[:40]
     return cfg
 
 
@@ -341,6 +343,7 @@ def save_config(cfg):
     data["profiles"] = profiles
     active = str(cfg.get("active_profile", "") or "").strip()
     data["active_profile"] = active if active in profiles else "Personalizado"
+    data["dismissed_update"] = str(cfg.get("dismissed_update", "") or "").strip()[:40]
     try:
         with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)

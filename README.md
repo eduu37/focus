@@ -43,6 +43,18 @@ El script crea:
 - `dist/Focus.exe`
 - `dist/Focus-windows.zip` (para subirlo como archivo de un Release)
 
+## Versiones y aviso de actualización
+
+La versión actual está en `updater.py` (`APP_VERSION`). Al arrancar, y luego cada 6 horas, la app consulta el último Release del repositorio de GitHub. Si la etiqueta es más nueva que la versión instalada, muestra un aviso en el panel con un botón **Descargar** y un aviso en la bandeja del sistema. Con la **✕** se oculta el aviso de esa versión.
+
+Para publicar una versión nueva:
+
+1. Cambia `APP_VERSION` en `updater.py` (por ejemplo, a `"1.2.0"`).
+2. Sube los cambios y crea una etiqueta: `git tag v1.2.0 && git push --tags`.
+3. El flujo **Actions → Release Focus** compila el `.exe` y crea el Release con el nombre `v1.2.0`.
+
+Los usuarios con una versión anterior verán el aviso automáticamente. También funciona si el Release se crea a mano, siempre que la etiqueta sea mayor que `APP_VERSION`.
+
 ## Publicar en GitHub
 
 1. Crea un repositorio y sube el proyecto (`main.py`, `ui.py`, `docs/`, `build.py`, `requirements.txt`, etc.). El archivo `.gitignore` deja fuera tus datos personales (`config.json`, `stats.json`, `url_cache.json`).
@@ -64,5 +76,6 @@ También puedes usar el flujo **Actions → Release Focus** al subir una etiquet
 | `stats.py` | Estadísticas en `stats.json`. |
 | `audio.py` | Sonidos de la app. |
 | `favicons.py` | Iconos de los sitios. |
+| `updater.py` | Versión actual y aviso de actualizaciones. |
 | `docs/` | Página de presentación para GitHub Pages. |
 | `build.py` | Compila el ejecutable y el zip. |

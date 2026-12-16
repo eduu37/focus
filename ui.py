@@ -67,6 +67,7 @@ from config import (
 )
 from favicons import FaviconManager
 from guard import OpenItemsScanner
+from updater import APP_VERSION
 
 WIDGET_WIDTH = 360
 PILL_WIDTH = 124
@@ -90,14 +91,6 @@ DOT_COLORS = {
     "paused": "#8b93a3",
     "idle": "#4d5568",
 }
-
-AUDIO_BUTTONS = (
-    ("focus_start", "Inicio", "Inicio de enfoque"),
-    ("distraction", "Distracción", "Advertencia de distracción"),
-    ("pre_break", "Pre-descanso", "Aviso previo al descanso"),
-    ("break_end", "Fin", "Fin de descanso"),
-)
-
 
 def format_time(seconds):
     total = int(math.ceil(max(0.0, float(seconds))))
@@ -371,14 +364,19 @@ QMenu::item { padding: 6px 16px; border-radius: 6px; }
 QMenu::item:selected { background: #232a3d; }
 QMenu::item:disabled { color: #4d5568; }
 QMenu::separator { height: 1px; background: #2a2f3a; margin: 4px 6px; }
-QPushButton#testBtn {
-    background: #1a1f2b; color: #dfe6f5; border: 1px solid #2b3242; border-radius: 12px;
-    padding: 8px 12px; font-size: 12px; text-align: left;
-}
-QPushButton#testBtn:hover { border-color: #6c8cff; color: #ffffff; }
-QPushButton#testBtn:pressed { background: #232a3d; }
 QFrame#prebreakBanner { background: #2a2113; border: 1px solid #5c4517; border-radius: 10px; }
 QLabel#bannerLabel { color: #ffc45c; font-size: 11px; }
+QFrame#updateBanner { background: #141b2e; border: 1px solid #2f3a55; border-radius: 10px; }
+QLabel#updateLabel { color: #cdd8ff; font-size: 11px; }
+QPushButton#updateBtn {
+    background: #6c8cff; color: #0b0e14; border: none; border-radius: 8px;
+    padding: 4px 10px; font-size: 11px; font-weight: 600; font-family: 'Segoe UI';
+}
+QPushButton#updateBtn:hover { background: #7f9bff; }
+QPushButton#updateClose {
+    background: transparent; color: #8b93a3; border: none; font-size: 12px; padding: 2px 4px;
+}
+QPushButton#updateClose:hover { color: #eef1f6; }
 QFrame#listRow { background: #101217; border: 1px solid #232833; border-radius: 9px; }
 QLabel#listTitle { color: #dfe4ee; font-size: 11px; }
 QLabel#listSub { color: #6f7787; font-size: 10px; }
@@ -441,7 +439,7 @@ QPushButton#dialogCancel {
 QPushButton#dialogCancel:hover { border-color: #3b4250; color: #eef1f6; }
 """
 
-TAB_NAMES = ("Enfoque", "Guard", "Tiempos", "Tester", "Stats")
+TAB_NAMES = ("Enfoque", "Guard", "Tiempos", "Stats")
 
 
 def _progress_style(color):
@@ -667,12 +665,8 @@ class FocusWidget(QWidget):
     volumeChanged = Signal(int)
     mutedToggled = Signal(bool)
     pillOpacityChanged = Signal(int)
-    testerExpressRequested = Signal()
-    testerGuardRequested = Signal()
-    testerWhitelistRequested = Signal()
-    testerPrebreakRequested = Signal()
-    testerLockRequested = Signal()
-    testAudioRequested = Signal(str)
+    updateDownloadRequested = Signal()
+    updateDismissed = Signal(str)
 
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
@@ -690,6 +684,7 @@ class FocusWidget(QWidget):
         self._commitment = bool(cfg.get("commitment_mode", False))
         self._alert = False
         self._prebreak = False
+        self._update_version = ""
         self._phase = "focus"
         self._running = False
         self._can_resume = False
@@ -750,6 +745,7 @@ class FocusWidget(QWidget):
         header.addWidget(self.avatar, 0, Qt.AlignVCenter)
         header.addSpacing(5)
         title = QLabel("Focus")
+        title.setToolTip(f"Focus v{APP_VERSION}")
         title_font = QFont("Segoe UI")
         title_font.setPixelSize(13)
         title_font.setWeight(QFont.DemiBold)
@@ -808,6 +804,31 @@ class FocusWidget(QWidget):
         ex.addWidget(self.goal_edit)
         ex.addSpacing(4)
 
+        self.update_banner = QFrame()
+        self.update_banner.setObjectName("updateBanner")
+        ub = QHBoxLayout(self.update_banner)
+        ub.setContentsMargins(10, 4, 4, 6)
+        ub.setSpacing(6)
+        self.update_label = QLabel("Nueva versión disponible")
+        self.update_label.setObjectName("updateLabel")
+        ub.addWidget(self.update_label, 1)
+        self.update_btn = QPushButton("Descargar")
+        self.update_btn.setObjectName("updateBtn")
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.setFocusPolicy(Qt.NoFocus)
+        self.update_btn.setToolTip("Abrir la página de descarga de la nueva versión")
+        self.update_btn.clicked.connect(self.updateDownloadRequested.emit)
+        ub.addWidget(self.update_btn)
+        self.update_close_btn = QPushButton("\u2715")
+        self.update_close_btn.setObjectName("updateClose")
+        self.update_close_btn.setCursor(Qt.PointingHandCursor)
+        self.update_close_btn.setFocusPolicy(Qt.NoFocus)
+        self.update_close_btn.setToolTip("No avisar de esta versión")
+        self.update_close_btn.clicked.connect(self._on_update_close)
+        ub.addWidget(self.update_close_btn)
+        self.update_banner.hide()
+        ex.addWidget(self.update_banner)
+
         self._refresh_profile_combo()
 
         # Pestañas
@@ -834,7 +855,6 @@ class FocusWidget(QWidget):
         self.stack.addWidget(self._build_timer_page())
         self.stack.addWidget(self._build_guard_page())
         self.stack.addWidget(self._build_times_page())
-        self.stack.addWidget(self._build_tester_page())
         self.stack.addWidget(self._build_stats_page())
         ex.addWidget(self.stack)
         root.addWidget(self.expanded_content)
@@ -1299,56 +1319,6 @@ class FocusWidget(QWidget):
         parent_layout.addLayout(row)
         parent_layout.addSpacing(7)
         return spin
-
-    def _build_tester_page(self):
-        page = QWidget()
-        page.setObjectName("page")
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 12, 0, 0)
-        lay.setSpacing(0)
-
-        for text, signal in (
-            ("Ciclo Express (10s / 10s)", self.testerExpressRequested),
-            ("Probar Focus Guard", self.testerGuardRequested),
-            ("Probar Modo Lista Blanca", self.testerWhitelistRequested),
-            ("Probar Aviso Pre-Descanso", self.testerPrebreakRequested),
-            ("Probar Lock Screen (10s)", self.testerLockRequested),
-        ):
-            button = QPushButton(text)
-            button.setObjectName("testBtn")
-            button.setCursor(Qt.PointingHandCursor)
-            button.setFocusPolicy(Qt.NoFocus)
-            button.clicked.connect(signal.emit)
-            lay.addWidget(button)
-            lay.addSpacing(6)
-
-        lay.addSpacing(4)
-        hint = QLabel("Probar Audio")
-        hint.setObjectName("hintLabel")
-        lay.addWidget(hint)
-        lay.addSpacing(5)
-        audio_row = QHBoxLayout()
-        audio_row.setSpacing(6)
-        for name, label, tooltip in AUDIO_BUTTONS:
-            chip = QPushButton(label)
-            chip.setObjectName("chip")
-            chip.setCursor(Qt.PointingHandCursor)
-            chip.setFocusPolicy(Qt.NoFocus)
-            chip.setToolTip(tooltip)
-            chip.clicked.connect(lambda _checked=False, n=name: self.testAudioRequested.emit(n))
-            audio_row.addWidget(chip)
-        audio_row.addStretch(1)
-        lay.addLayout(audio_row)
-        lay.addSpacing(12)
-
-        stop_btn = QPushButton("Detener prueba")
-        stop_btn.setObjectName("ghost")
-        stop_btn.setCursor(Qt.PointingHandCursor)
-        stop_btn.setFocusPolicy(Qt.NoFocus)
-        stop_btn.clicked.connect(self.resetClicked.emit)
-        lay.addWidget(stop_btn)
-        lay.addStretch(1)
-        return page
 
     def _add_slider_row(self, parent_layout, label_text, minimum, maximum, value):
         row = QHBoxLayout()
@@ -1952,6 +1922,23 @@ class FocusWidget(QWidget):
             self.prebreak_banner.hide()
         self._sync_auto_expand()
         self._update_colors()
+
+    def set_update_available(self, version):
+        version = str(version or "").strip()
+        if not version:
+            return
+        self._update_version = version
+        tag = version if version.lower().startswith("v") else f"v{version}"
+        self.update_label.setText(f"Nueva versión {tag} disponible")
+        self.update_banner.show()
+        self._animate_layout()
+
+    def _on_update_close(self):
+        version = self._update_version
+        self.update_banner.hide()
+        self._animate_layout()
+        if version:
+            self.updateDismissed.emit(version)
 
     def set_stats(self, today_minutes, streak_days, distractions_avoided):
         self.stat_today_value.setText(format_focus_minutes(today_minutes))

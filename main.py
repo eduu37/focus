@@ -8,8 +8,8 @@ import time
 import win32gui
 import win32process
 
-from PySide6.QtCore import QObject, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from audio import AudioManager
@@ -18,7 +18,6 @@ from config import capture_profile, load_config, save_config
 from guard import (
     FocusGuard,
     close_window,
-    find_browser_window,
     focus_window,
     match_app,
     minimize_window,
@@ -28,9 +27,9 @@ from hotkeys import HotkeyFilter
 from lock_screen import LockScreen
 from stats import compute_summary, load_stats, record_session
 from ui import FocusWidget, format_time, make_app_icon
+from updater import APP_VERSION, RELEASES_PAGE, UpdateChecker
 
 POSTPONE_SECONDS = 300.0
-EXPRESS_SECONDS = 10.0
 
 TRAY_MENU_STYLE = """
 QMenu { background: #16181d; color: #e6e9f0; border: 1px solid #2a2f3a; padding: 4px;
@@ -61,7 +60,6 @@ class AppController(QObject):
         self.remaining = float(self.total)
         self._last_tick = 0.0
         self.focus_cycles = 0
-        self._break_override = None  # segundos fijos de descanso (Ciclo Express / prueba)
 
         # Estado de la alerta de Focus Guard (advertencia con tiempo de gracia)
         self._alert_rule = ""
@@ -123,12 +121,8 @@ class AppController(QObject):
         self.widget.volumeChanged.connect(self._on_volume_changed)
         self.widget.mutedToggled.connect(self._on_muted_toggled)
         self.widget.pillOpacityChanged.connect(self._on_pill_opacity_changed)
-        self.widget.testerExpressRequested.connect(self.start_express)
-        self.widget.testerGuardRequested.connect(self.test_focus_guard)
-        self.widget.testerWhitelistRequested.connect(self.test_whitelist_mode)
-        self.widget.testerPrebreakRequested.connect(self.test_prebreak)
-        self.widget.testerLockRequested.connect(self.start_test_lock)
-        self.widget.testAudioRequested.connect(self._on_test_audio)
+        self.widget.updateDownloadRequested.connect(self._on_update_download)
+        self.widget.updateDismissed.connect(self._on_update_dismissed)
         self.guard.distractionChanged.connect(self._on_distraction)
         self.lock.emergencyUnlocked.connect(self._on_emergency_unlock)
 
@@ -146,6 +140,21 @@ class AppController(QObject):
         self.tray_visibility_action = None
         self.tray_quit_action = None
         self._create_tray()
+
+        # Aviso de actualizaciones: revisa al arrancar y cada 6 horas.
+        self.update_url = RELEASES_PAGE
+        self._notified_update = ""
+        self.updates = UpdateChecker(APP_VERSION, self)
+        self.updates.updateAvailable.connect(self._on_update_available)
+        self.update_timer = QTimer(self)
+        self.update_timer.setSingleShot(True)
+        self.update_timer.setInterval(4000)
+        self.update_timer.timeout.connect(self.updates.check)
+        self.update_timer.start()
+        self.update_repeat_timer = QTimer(self)
+        self.update_repeat_timer.setInterval(6 * 60 * 60 * 1000)
+        self.update_repeat_timer.timeout.connect(self.updates.check)
+        self.update_repeat_timer.start()
 
         self._show_stats()
         self.widget.place_default()
@@ -281,7 +290,6 @@ class AppController(QObject):
         active = (
             self.phase == "focus"
             and self.running
-            and self._break_override is None
             and threshold > 0
             and 0 < self.remaining <= threshold
         )
@@ -353,7 +361,6 @@ class AppController(QObject):
         self._started = False
         self.distractions_count = 0
         self.focus_cycles = 0
-        self._break_override = None
         self.total = float(self.cfg["focus_minutes"] * 60)
         self.remaining = float(self.total)
         self.show_widget()
@@ -414,9 +421,7 @@ class AppController(QObject):
         self._update_tray()
 
     def _next_break_seconds(self):
-        """Descanso largo cada N ciclos; descanso corto en el resto. Override para pruebas."""
-        if self._break_override is not None:
-            return float(self._break_override)
+        """Descanso largo cada N ciclos; descanso corto en el resto."""
         every = max(1, int(self.cfg["long_break_every"]))
         is_long = self.focus_cycles > 0 and self.focus_cycles % every == 0
         minutes = self.cfg["long_break_minutes"] if is_long else self.cfg["break_minutes"]
@@ -442,7 +447,6 @@ class AppController(QObject):
     def _finish_break(self):
         self.tick_timer.stop()
         self.lock.close()
-        self._break_override = None
         self.phase = "focus"
         self.running = False
         self._started = False
@@ -695,94 +699,6 @@ class AppController(QObject):
         self.widget.set_profiles(profiles, self.cfg.get("active_profile", ""))
         self._rebuild_tray_profiles()
 
-    # ------------------------------------------------------------------ Modo Tester
-    def _on_test_audio(self, name):
-        self.audio.play(name, force=True)
-
-    def start_express(self):
-        """Ciclo Express: 10 s de enfoque y 10 s de pantalla de bloqueo."""
-        self._stop_session()
-        self._break_override = EXPRESS_SECONDS
-        self.phase = "focus"
-        self.running = True
-        self._started = True
-        self.distractions_count = 0
-        self.total = EXPRESS_SECONDS
-        self.remaining = EXPRESS_SECONDS
-        self._last_tick = time.monotonic()
-        self.tick_timer.start()
-        self._push_rules()
-        if not self.guard.isRunning():
-            self.guard.start()
-        self.show_widget(activate=False)
-        self.audio.play("focus_start")
-        self._refresh_widget()
-
-    def test_focus_guard(self):
-        """Simula una distracción para ver la advertencia y el envío de teclas."""
-        if self.lock.is_active:
-            return
-        if self.phase != "focus" or self._break_override is not None:
-            self.reset()
-        if not self.running:
-            self.start_or_resume()
-        if self._alert_rule == "simulación":
-            self._clear_alert()
-        self._on_distraction(True, "simulación", "Prueba de Focus Guard", find_browser_window())
-
-    def test_whitelist_mode(self):
-        """Simula abrir una pestaña no permitida en Modo Lista Blanca."""
-        if self.lock.is_active:
-            return
-        if self.phase != "focus" or self._break_override is not None:
-            self.reset()
-        if not self.running:
-            self.start_or_resume()
-        if self._alert_rule == "sitio-no-permitido.com":
-            self._clear_alert()
-        self._on_distraction(
-            True,
-            "sitio-no-permitido.com",
-            "https://sitio-no-permitido.com",
-            find_browser_window(),
-            "tab",
-            "whitelist",
-        )
-
-    def test_prebreak(self):
-        """Dispara al instante el aviso ámbar con el botón '+5 min'."""
-        if self.lock.is_active:
-            return
-        if self.phase != "focus" or self._break_override is not None:
-            self.reset()
-        if not self.running:
-            self.start_or_resume()
-        threshold = float(self.cfg["prebreak_seconds"] or 20)
-        if self.remaining > threshold:
-            self.remaining = threshold
-        self._last_tick = time.monotonic()
-        self._sync_prebreak()
-        self.widget.set_time(self.remaining, self.total)
-        self._refresh_widget()
-
-    def start_test_lock(self):
-        """Lanza de inmediato la pantalla de bloqueo multimonitor durante 10 s."""
-        self._stop_session()
-        self._break_override = None
-        self.phase = "break"
-        self.running = True
-        self._started = True
-        self.total = EXPRESS_SECONDS
-        self.remaining = EXPRESS_SECONDS
-        self._last_tick = time.monotonic()
-        self.tick_timer.start()
-        self.widget.set_phase("break")
-        self.widget.set_running(True, False)
-        self.widget.set_time(self.remaining, self.total)
-        self.widget.hide()
-        self.lock.start(self.remaining, self.total)
-        self._refresh_widget()
-
     # ------------------------------------------------------------------ eventos del widget
     def _on_focus_minutes(self, minutes):
         self.cfg["focus_minutes"] = int(minutes)
@@ -860,6 +776,28 @@ class AppController(QObject):
     def _on_pill_opacity_changed(self, percent):
         self.cfg["pill_opacity"] = max(35, min(100, int(percent))) / 100.0
         self.save_timer.start()
+
+    # ------------------------------------------------------------------ actualizaciones
+    def _on_update_available(self, version, url):
+        self.update_url = url or RELEASES_PAGE
+        if version == self.cfg.get("dismissed_update"):
+            return
+        self.widget.set_update_available(version)
+        if self.tray is not None and self._notified_update != version:
+            self._notified_update = version
+            self.tray.showMessage(
+                "Focus",
+                f"Nueva versión {version} disponible. Abre Focus para descargarla.",
+                QSystemTrayIcon.Information,
+                8000,
+            )
+
+    def _on_update_download(self):
+        QDesktopServices.openUrl(QUrl(self.update_url or RELEASES_PAGE))
+
+    def _on_update_dismissed(self, version):
+        self.cfg["dismissed_update"] = str(version or "")[:40]
+        save_config(self.cfg)
 
     # ------------------------------------------------------------------ desbloqueo de emergencia
     def _on_emergency_unlock(self):
