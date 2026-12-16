@@ -63,6 +63,10 @@ Los usuarios con una versión anterior verán el aviso automáticamente. Tambié
 
 También puedes usar el flujo **Actions → Release Focus** al subir una etiqueta (`git tag v1.0.0 && git push --tags`): compila el `.exe` y crea el Release por ti.
 
+## Licencia
+
+Este proyecto usa la licencia [MIT](LICENSE). Puedes usar, copiar, modificar y compartir el código libremente, siempre que conserves el aviso de derechos de autor.
+
 ## Estructura
 
 | Archivo | Para qué sirve |
@@ -79,3 +83,4 @@ También puedes usar el flujo **Actions → Release Focus** al subir una etiquet
 | `updater.py` | Versión actual y aviso de actualizaciones. |
 | `docs/` | Página de presentación para GitHub Pages. |
 | `build.py` | Compila el ejecutable y el zip. |
+| `LICENSE` | Licencia MIT del proyecto. |
