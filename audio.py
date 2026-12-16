@@ -11,9 +11,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtMultimedia import QSoundEffect
 
-from config import APP_DIR
+from config import DATA_DIR, migrate_legacy
 
-SOUNDS_DIR = APP_DIR / "assets" / "sounds"
+SOUNDS_DIR = DATA_DIR / "assets" / "sounds"
 SAMPLE_RATE = 44100
 
 # notas: (frecuencia Hz, inicio s, duración s, amplitud)
@@ -64,7 +64,8 @@ def _synth(notes, path):
 
 
 def ensure_sounds():
-    """Crea assets/sounds/ y sintetiza los WAV que falten."""
+    """Crea la carpeta de sonidos en los datos del usuario y sintetiza los WAV que falten."""
+    migrate_legacy("assets/sounds")
     SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
     for name, notes in SOUND_DEFS.items():
         path = SOUNDS_DIR / f"{name}.wav"

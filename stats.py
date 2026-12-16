@@ -3,9 +3,9 @@ import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from config import APP_DIR
+from config import DATA_DIR, migrate_legacy
 
-STATS_PATH = APP_DIR / "stats.json"
+STATS_PATH = DATA_DIR / "stats.json"
 
 
 def _parse_date(value):
@@ -36,6 +36,7 @@ def _clean_distraction_rules(value):
 
 
 def load_stats():
+    migrate_legacy("stats.json")
     data = {"sessions": []}
     try:
         with open(STATS_PATH, "r", encoding="utf-8") as fh:
@@ -71,6 +72,7 @@ def load_stats():
 
 def save_stats(data):
     try:
+        STATS_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(STATS_PATH, "w", encoding="utf-8") as fh:
             json.dump({"sessions": data.get("sessions", [])}, fh, ensure_ascii=False, indent=2)
         return True

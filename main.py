@@ -103,8 +103,10 @@ class AppController(QObject):
 
         self.widget.startClicked.connect(self.toggle_start)
         self.widget.resetClicked.connect(self.reset)
+        self.widget.holdCompleted.connect(self._on_hold_completed)
+        self.widget.pauseLockChanged.connect(self._on_pause_lock_changed)
         self.widget.postponeClicked.connect(self.postpone_break)
-        self.widget.hideRequested.connect(self.quit)
+        self.widget.hideRequested.connect(self._request_quit)
         self.widget.focusMinutesChanged.connect(self._on_focus_minutes)
         self.widget.breakMinutesChanged.connect(self._on_break_minutes)
         self.widget.longBreakMinutesChanged.connect(self._on_long_break_minutes)
@@ -189,7 +191,7 @@ class AppController(QObject):
         self._rebuild_tray_profiles()
         menu.addSeparator()
         self.tray_quit_action = QAction(tr("Salir"), menu)
-        self.tray_quit_action.triggered.connect(self.quit)
+        self.tray_quit_action.triggered.connect(self._request_quit)
         menu.addAction(self.tray_quit_action)
         self.tray_menu = menu
         self.tray = QSystemTrayIcon(make_app_icon(), self)
@@ -264,6 +266,7 @@ class AppController(QObject):
     def _refresh_widget(self):
         can_resume = self._started and not self.running
         self.widget.set_phase(self.phase)
+        self.widget.set_pause_lock(bool(self.cfg.get("pause_lock", True)))
         self.widget.set_running(self.running, can_resume)
         self.widget.set_time(self.remaining, self.total)
         self._update_tray()
@@ -323,8 +326,20 @@ class AppController(QObject):
             self.widget.set_prebreak(False)
 
     # ------------------------------------------------------------------ controles
+    def _pause_lock_active(self):
+        """Bloqueo de pausa/reinicio: activo durante una sesión de enfoque iniciada."""
+        return bool(self.cfg.get("pause_lock", True)) and self.phase == "focus" and self._started
+
+    def _lock_message(self, text):
+        if not self.widget.isVisible() and not self.lock.is_active:
+            self.show_widget(activate=False)
+        self.widget.show_toast(tr(text))
+
     def toggle_start(self):
         if self.running:
+            if self._pause_lock_active():
+                self._lock_message("Enfoque bloqueado: mantén presionado el botón para pausar")
+                return
             self.pause()
         else:
             self.start_or_resume()
@@ -368,6 +383,12 @@ class AppController(QObject):
         self._refresh_widget()
 
     def reset(self):
+        if self._pause_lock_active():
+            self._lock_message("Enfoque bloqueado: mantén presionado Reiniciar")
+            return
+        self._reset_session()
+
+    def _reset_session(self):
         self._stop_session()
         self.phase = "focus"
         self.running = False
@@ -391,6 +412,18 @@ class AppController(QObject):
         self._clear_prebreak()
         self.widget.set_time(self.remaining, self.total)
         self._refresh_widget()
+
+    def _request_quit(self):
+        if self._pause_lock_active():
+            self._lock_message("Enfoque bloqueado: no puedes salir mientras el enfoque esté activo")
+            return
+        self.quit()
+
+    def _on_hold_completed(self, kind):
+        if kind == "primary":
+            self.pause()
+        elif kind == "reset":
+            self._reset_session()
 
     def quit(self):
         if self._quitting:
@@ -645,6 +678,11 @@ class AppController(QObject):
         save_config(self.cfg)
         self._push_rules()
         self._update_tray()
+
+    def _on_pause_lock_changed(self, enabled):
+        self.cfg["pause_lock"] = bool(enabled)
+        save_config(self.cfg)
+        self._refresh_widget()
 
     def _on_goal_changed(self, goal):
         self.cfg["goal"] = str(goal or "").strip()[:120]

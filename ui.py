@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QElapsedTimer,
     QFileInfo,
     QPoint,
     QPointF,
@@ -78,6 +79,7 @@ PILL_GOAL_WIDTH = 246
 PILL_HEIGHT = 38
 CARD_RADIUS = 20.0
 GUARD_PAGE_HEIGHT = 430
+HOLD_MS = 2000  # tiempo de pulsación para pausar o reiniciar con el bloqueo activo
 STATS_PAGE_HEIGHT = 430
 
 BG_COLOR = QColor("#16181d")
@@ -386,6 +388,8 @@ QPushButton#ghost {
     border-radius: 14px; padding: 9px 14px; font-size: 13px;
 }
 QPushButton#ghost:hover { border-color: #3b4250; color: #eef1f6; }
+QProgressBar#holdBar { background: transparent; border: none; }
+QProgressBar#holdBar::chunk { background: #ff5a5f; border-radius: 2px; }
 QPushButton#icon {
     background: transparent; color: #6f7787; border: none; font-size: 14px; padding: 2px 4px;
 }
@@ -755,6 +759,8 @@ class FocusWidget(QWidget):
     backgroundChanged = Signal(str)
     languageChanged = Signal(str)
     dailyGoalChanged = Signal(int)
+    pauseLockChanged = Signal(bool)
+    holdCompleted = Signal(str)
 
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
@@ -783,6 +789,13 @@ class FocusWidget(QWidget):
         self._profiles = dict(cfg.get("profiles", {}) or {})
         self._active_profile = str(cfg.get("active_profile", "Personalizado") or "Personalizado")
         self._commitment = bool(cfg.get("commitment_mode", False))
+        self._pause_lock = bool(cfg.get("pause_lock", True))
+        self._hold_kind = ""
+        self._hold_done = ""
+        self._hold_clock = QElapsedTimer()
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(30)
+        self._hold_timer.timeout.connect(self._hold_tick)
         self._alert = False
         self._prebreak = False
         self._update_version = ""
@@ -1088,15 +1101,27 @@ class FocusWidget(QWidget):
         self.primary_btn.setObjectName("primary")
         self.primary_btn.setCursor(Qt.PointingHandCursor)
         self.primary_btn.setFocusPolicy(Qt.NoFocus)
-        self.primary_btn.clicked.connect(self.startClicked.emit)
+        self.primary_btn.pressed.connect(lambda: self._hold_press("primary"))
+        self.primary_btn.released.connect(lambda: self._hold_release("primary"))
+        self.primary_btn.clicked.connect(self._on_primary_clicked)
         controls.addWidget(self.primary_btn, 1)
         self.reset_btn = QPushButton(tr("Reiniciar"))
         self.reset_btn.setObjectName("ghost")
         self.reset_btn.setCursor(Qt.PointingHandCursor)
         self.reset_btn.setFocusPolicy(Qt.NoFocus)
-        self.reset_btn.clicked.connect(self.resetClicked.emit)
+        self.reset_btn.pressed.connect(lambda: self._hold_press("reset"))
+        self.reset_btn.released.connect(lambda: self._hold_release("reset"))
+        self.reset_btn.clicked.connect(self._on_reset_clicked)
         controls.addWidget(self.reset_btn)
         lay.addLayout(controls)
+        self.hold_bar = QProgressBar()
+        self.hold_bar.setObjectName("holdBar")
+        self.hold_bar.setRange(0, 100)
+        self.hold_bar.setValue(0)
+        self.hold_bar.setTextVisible(False)
+        self.hold_bar.setFixedHeight(3)
+        self.hold_bar.hide()
+        lay.addWidget(self.hold_bar)
         return page
 
     def _build_guard_page(self):
@@ -1154,6 +1179,23 @@ class FocusWidget(QWidget):
         comp_row.addWidget(self.commitment_chip)
         comp_row.addStretch(1)
         lay.addLayout(comp_row)
+        lay.addSpacing(5)
+
+        lock_row = QHBoxLayout()
+        lock_row.setSpacing(6)
+        self.pause_lock_chip = QPushButton(tr("Bloqueo de pausa"))
+        self.pause_lock_chip.setObjectName("chip")
+        self.pause_lock_chip.setCheckable(True)
+        self.pause_lock_chip.setChecked(self._pause_lock)
+        self.pause_lock_chip.setCursor(Qt.PointingHandCursor)
+        self.pause_lock_chip.setFocusPolicy(Qt.NoFocus)
+        self.pause_lock_chip.setToolTip(
+            tr("Para pausar o reiniciar durante el enfoque, mantén presionado el botón 2 segundos")
+        )
+        self.pause_lock_chip.clicked.connect(self._on_pause_lock_clicked)
+        lock_row.addWidget(self.pause_lock_chip)
+        lock_row.addStretch(1)
+        lay.addLayout(lock_row)
         lay.addSpacing(9)
 
         hint = QLabel(tr("Acción en pestañas bloqueadas"))
@@ -2159,6 +2201,7 @@ class FocusWidget(QWidget):
     def set_phase(self, phase):
         self._phase = phase
         self.phase_label.setText(tr("DESCANSO") if phase == "break" else tr("ENFOQUE"))
+        self._update_pause_lock_tooltips()
         self._update_colors()
 
     def set_running(self, running, can_resume=False):
@@ -2170,7 +2213,86 @@ class FocusWidget(QWidget):
             self.primary_btn.setText(tr("Reanudar"))
         else:
             self.primary_btn.setText(tr("Iniciar"))
+        self._update_pause_lock_tooltips()
         self._update_colors()
+
+    def set_pause_lock(self, enabled):
+        self._pause_lock = bool(enabled)
+        if not self._pause_lock:
+            self._cancel_hold()
+        self._update_pause_lock_tooltips()
+
+    def show_toast(self, text):
+        self._show_toast(text)
+
+    def _update_pause_lock_tooltips(self):
+        if self._hold_required("primary"):
+            self.primary_btn.setToolTip(tr("Mantén presionado 2 s para pausar"))
+        else:
+            self.primary_btn.setToolTip("")
+        if self._hold_required("reset"):
+            self.reset_btn.setToolTip(tr("Mantén presionado 2 s para reiniciar"))
+        else:
+            self.reset_btn.setToolTip("")
+
+    def _hold_required(self, which):
+        if not self._pause_lock or self._phase != "focus":
+            return False
+        if which == "primary":
+            return self._running
+        return self._running or self._can_resume
+
+    def _hold_press(self, which):
+        self._hold_done = ""
+        if not self._hold_required(which):
+            return
+        self._hold_kind = which
+        self._hold_clock.restart()
+        self.hold_bar.setValue(0)
+        self.hold_bar.show()
+        self._hold_timer.start()
+
+    def _hold_tick(self):
+        if not self._hold_kind:
+            self._hold_timer.stop()
+            return
+        elapsed = self._hold_clock.elapsed()
+        if elapsed >= HOLD_MS:
+            kind = self._hold_kind
+            self._hold_kind = ""
+            self._hold_timer.stop()
+            self.hold_bar.hide()
+            self.hold_bar.setValue(0)
+            self._hold_done = kind
+            self.holdCompleted.emit(kind)
+            return
+        self.hold_bar.setValue(int(elapsed / HOLD_MS * 100))
+
+    def _hold_release(self, which):
+        if self._hold_kind == which:
+            self._cancel_hold()
+
+    def _cancel_hold(self):
+        self._hold_kind = ""
+        self._hold_timer.stop()
+        self.hold_bar.hide()
+        self.hold_bar.setValue(0)
+
+    def _on_primary_clicked(self):
+        if self._hold_done == "primary":
+            self._hold_done = ""
+            return
+        if self._hold_required("primary"):
+            return
+        self.startClicked.emit()
+
+    def _on_reset_clicked(self):
+        if self._hold_done == "reset":
+            self._hold_done = ""
+            return
+        if self._hold_required("reset"):
+            return
+        self.resetClicked.emit()
 
     def set_time(self, remaining, total):
         text = format_time(remaining)
@@ -2543,6 +2665,7 @@ class FocusWidget(QWidget):
         self._tab_action = cfg.get("tab_action", "close")
         self._app_action = cfg.get("app_action", "minimize")
         self._commitment = bool(cfg.get("commitment_mode", False))
+        self._pause_lock = bool(cfg.get("pause_lock", True))
         self._goal = str(cfg.get("goal", "") or "")
         self._profiles = dict(cfg.get("profiles", {}) or {})
         self._active_profile = str(cfg.get("active_profile", "Personalizado") or "Personalizado")
@@ -2573,6 +2696,11 @@ class FocusWidget(QWidget):
         self.commitment_chip.blockSignals(True)
         self.commitment_chip.setChecked(self._commitment)
         self.commitment_chip.blockSignals(False)
+        self.pause_lock_chip.blockSignals(True)
+        self.pause_lock_chip.setChecked(self._pause_lock)
+        self.pause_lock_chip.blockSignals(False)
+        self._cancel_hold()
+        self._update_pause_lock_tooltips()
         self.goal_edit.blockSignals(True)
         self.goal_edit.setText(self._goal)
         self.goal_edit.blockSignals(False)
@@ -2610,6 +2738,11 @@ class FocusWidget(QWidget):
     def _on_commitment_clicked(self):
         self._commitment = bool(self.commitment_chip.isChecked())
         self.commitmentChanged.emit(self._commitment)
+
+    def _on_pause_lock_clicked(self):
+        self._pause_lock = bool(self.pause_lock_chip.isChecked())
+        self.set_pause_lock(self._pause_lock)
+        self.pauseLockChanged.emit(self._pause_lock)
 
     # ------------------------------------------------------------------ vista / animación
     def _expanded_height(self):

@@ -1,14 +1,40 @@
 """Carga y guardado de ajustes en config.json (v5): perfiles, objetivo y Modo Compromiso."""
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
-# Dentro de un ejecutable (PyInstaller) los datos viven junto al .exe, no en la carpeta temporal.
+# Carpeta donde está la app (o el .exe). Solo se usa para leer recursos y migrar datos viejos.
 if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).resolve().parent
 else:
     APP_DIR = Path(__file__).resolve().parent
-CONFIG_PATH = APP_DIR / "config.json"
+
+
+# Los datos de uso (config, stats, caché, sonidos, iconos) viven en la carpeta del usuario.
+def _data_dir():
+    base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
+    if base:
+        return Path(base) / "Focus"
+    return Path.home() / ".focus"
+
+
+DATA_DIR = _data_dir()
+CONFIG_PATH = DATA_DIR / "config.json"
+
+
+def migrate_legacy(relpath):
+    """Mueve un archivo o carpeta antiguo que estaba junto a la app a la carpeta de datos."""
+    src = APP_DIR / relpath
+    dst = DATA_DIR / relpath
+    if dst.exists() or not src.exists() or src == dst:
+        return
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+    except OSError:
+        pass
 
 FOCUS_OPTIONS = (25, 50)
 BREAK_OPTIONS = (5, 10)
@@ -142,6 +168,7 @@ DEFAULTS = {
     "goal": "",
     "commitment_mode": False,
     "active_profile": "Personalizado",
+    "pause_lock": True,
     "dismissed_update": "",
     "language": "es",
     "accent": "blue",
@@ -302,6 +329,7 @@ def _clean_choice(value, choices, fallback):
 
 
 def load_config():
+    migrate_legacy("config.json")
     cfg = dict(DEFAULTS)
     stored = {}
     try:
@@ -325,6 +353,7 @@ def load_config():
     cfg["pill_opacity"] = _clean_unit(cfg.get("pill_opacity"), DEFAULTS["pill_opacity"], PILL_OPACITY_MIN)
     cfg["goal"] = str(cfg.get("goal", "") or "").strip()[:120]
     cfg["commitment_mode"] = bool(cfg.get("commitment_mode", False))
+    cfg["pause_lock"] = bool(cfg.get("pause_lock", True))
     cfg["profiles"] = clean_profiles(stored.get("profiles") if isinstance(stored, dict) else None)
     active = str(cfg.get("active_profile", "") or "").strip()
     cfg["active_profile"] = active if active in cfg["profiles"] else "Personalizado"
@@ -351,6 +380,7 @@ def save_config(cfg):
     data["pill_opacity"] = _clean_unit(cfg.get("pill_opacity"), DEFAULTS["pill_opacity"], PILL_OPACITY_MIN)
     data["goal"] = str(cfg.get("goal", "") or "").strip()[:120]
     data["commitment_mode"] = bool(cfg.get("commitment_mode", False))
+    data["pause_lock"] = bool(cfg.get("pause_lock", True))
     profiles = clean_profiles(cfg.get("profiles"))
     data["profiles"] = profiles
     active = str(cfg.get("active_profile", "") or "").strip()
@@ -360,6 +390,7 @@ def save_config(cfg):
     data["accent"] = _clean_choice(cfg.get("accent"), ACCENT_NAMES, DEFAULTS["accent"])
     data["background"] = _clean_choice(cfg.get("background"), BACKGROUND_NAMES, DEFAULTS["background"])
     try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
         return True

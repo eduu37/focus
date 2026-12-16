@@ -32,13 +32,13 @@ try:
 except Exception:  # pragma: no cover - sin uiautomation solo queda el respaldo por título
     auto = None
 
-from config import APP_DIR
+from config import DATA_DIR, migrate_legacy
 
 POLL_SECONDS = 0.8
 MAX_TREE_NODES = 450
 MAX_TAB_NODES = 1600
 MAX_LISTED_TABS = 60
-URL_CACHE_PATH = APP_DIR / "url_cache.json"
+URL_CACHE_PATH = DATA_DIR / "url_cache.json"
 URL_CACHE_LIMIT = 1500
 
 # Bases de datos SQLite History (se leen sobre una copia temporal).
@@ -212,6 +212,7 @@ def _is_private_browser_title(title):
 
 
 def _load_url_cache():
+    migrate_legacy("url_cache.json")
     try:
         with open(URL_CACHE_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -233,6 +234,7 @@ def _save_url_cache(updates):
             items = list(cache.items())[-URL_CACHE_LIMIT:]
             cache = dict(items)
         try:
+            URL_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
             with open(URL_CACHE_PATH, "w", encoding="utf-8") as fh:
                 json.dump(cache, fh, ensure_ascii=False, indent=1)
         except OSError:

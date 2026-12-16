@@ -10,6 +10,7 @@ Temporizador de enfoque para Windows, con una cápsula flotante siempre visible,
 - **Focus Guard**: detecta sitios y programas que te distraen. Puede cerrar o cambiar la pestaña, o minimizar o cerrar la aplicación.
 - **Perfiles de sesión**: guarda tus tiempos, reglas y acciones. Incluye Estudio Profundo, Trabajo Normal y Libre.
 - **Modo Compromiso**: mientras enfocas, evita salir de la app y bloquea ventanas de navegación privada.
+- **Bloqueo de pausa**: durante una sesión de enfoque, para pausar o reiniciar hay que mantener presionado el botón 2 segundos. También impide pausar desde el atajo o la bandeja y salir de la app. Se puede activar o desactivar en Guard.
 - **Descansos a pantalla completa**: cubren todos tus monitores. Hay un desbloqueo de emergencia que pide mantener presionado 5 segundos.
 - **Atajos globales**: `Ctrl+Alt+S` inicia o pausa, `Ctrl+Alt+P` cambia entre cápsula y panel.
 - **Estadísticas**: enfoque de hoy, racha, distracciones evitadas, meta diaria con progreso, gráfico de los últimos 7 días, historial de sesiones y las distracciones más frecuentes. Todo queda en tu equipo.
@@ -21,7 +22,7 @@ Ve a **Releases** en GitHub y descarga `Focus.exe` (o `Focus-windows.zip`). Ábr
 
 Windows puede mostrar un aviso de SmartScreen porque el archivo no está firmado. Elige **Más información → Ejecutar de todas formas**.
 
-Al ejecutarse, Focus crea `config.json`, `stats.json`, `url_cache.json` y la carpeta `assets/` junto al `.exe`.
+Al ejecutarse, Focus guarda sus datos (`config.json`, `stats.json`, `url_cache.json`, sonidos e iconos) en `%APPDATA%\Focus`. Así no deja archivos sueltos junto al `.exe`. La primera vez, mueve allí los archivos antiguos si estaban junto a la app.
 
 ## Ejecutar desde el código
 
@@ -50,9 +51,9 @@ La versión actual está en `updater.py` (`APP_VERSION`). Al arrancar, y luego c
 
 Para publicar una versión nueva:
 
-1. Cambia `APP_VERSION` en `updater.py` (por ejemplo, a `"1.3.0"`).
-2. Sube los cambios y crea una etiqueta: `git tag v1.3.0 && git push --tags`.
-3. El flujo **Actions → Release Focus** compila el `.exe` y crea el Release con el nombre `v1.3.0`.
+1. Cambia `APP_VERSION` en `updater.py` (por ejemplo, a `"1.4.0"`).
+2. Sube los cambios y crea una etiqueta: `git tag v1.4.0 && git push --tags`.
+3. El flujo **Actions → Release Focus** compila el `.exe` y crea el Release con el nombre `v1.4.0`.
 
 Los usuarios con una versión anterior verán el aviso automáticamente. También funciona si el Release se crea a mano, siempre que la etiqueta sea mayor que `APP_VERSION`.
 

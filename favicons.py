@@ -10,9 +10,9 @@ from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from config import APP_DIR
+from config import DATA_DIR, migrate_legacy
 
-FAVICONS_DIR = APP_DIR / "assets" / "favicons"
+FAVICONS_DIR = DATA_DIR / "assets" / "favicons"
 FAVICON_URLS = (
     "https://icons.duckduckgo.com/ip3/{domain}.ico",
     "https://www.google.com/s2/favicons?domain={domain}&sz=64",
@@ -36,6 +36,8 @@ class FaviconManager(QObject):
 
     def __init__(self, parent=None, cache_dir=None):
         super().__init__(parent)
+        if cache_dir is None:
+            migrate_legacy("assets/favicons")
         self.cache_dir = cache_dir or FAVICONS_DIR
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
