@@ -57,14 +57,6 @@ Para publicar una versión nueva:
 
 Los usuarios con una versión anterior verán el aviso automáticamente. También funciona si el Release se crea a mano, siempre que la etiqueta sea mayor que `APP_VERSION`.
 
-## Publicar en GitHub
-
-1. Crea un repositorio y sube el proyecto (`main.py`, `ui.py`, `docs/`, `build.py`, `requirements.txt`, etc.). El archivo `.gitignore` deja fuera tus datos personales (`config.json`, `stats.json`, `url_cache.json`).
-2. En **Settings → Pages**, elige la rama `main` y la carpeta `/docs`. La página de presentación queda publicada y detecta el repositorio automáticamente.
-3. En **Releases**, crea una versión nueva y adjunta `dist/Focus.exe` y `dist/Focus-windows.zip`. El botón de descarga de la página apuntará a esos archivos.
-
-También puedes usar el flujo **Actions → Release Focus** al subir una etiqueta (`git tag v1.0.0 && git push --tags`): compila el `.exe` y crea el Release por ti.
-
 ## Licencia
 
 Este proyecto usa la licencia [MIT](LICENSE). Puedes usar, copiar, modificar y compartir el código libremente, siempre que conserves el aviso de derechos de autor.
