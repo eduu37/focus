@@ -34,7 +34,7 @@ except Exception:  # pragma: no cover - sin uiautomation solo queda el respaldo 
 
 from config import DATA_DIR, migrate_legacy
 
-POLL_SECONDS = 0.8
+POLL_SECONDS = 0.35
 MAX_TREE_NODES = 450
 MAX_TAB_NODES = 1600
 MAX_LISTED_TABS = 60
@@ -336,7 +336,6 @@ def _url_from_uia(hwnd):
     if root is None:
         return ""
 
-    named_candidate = ""
     edit_candidate = ""
     queue = [root]
     visited = 0
@@ -359,15 +358,16 @@ def _url_from_uia(hwnd):
                 except Exception:
                     name = ""
                 if any(token in name for token in ADDRESS_BAR_HINTS):
-                    named_candidate = url
-                elif not edit_candidate:
+                    # La barra de direcciones ya apareció: no hace falta seguir recorriendo el árbol.
+                    return url
+                if not edit_candidate:
                     edit_candidate = url
             continue
         try:
             queue.extend(ctrl.GetChildren())
         except Exception:
             pass
-    return named_candidate or edit_candidate
+    return edit_candidate
 
 
 def _host_from_url(url):
@@ -415,6 +415,16 @@ def _rule_matches(rule, host, path, query, title_l, has_url):
     return len(path) == len(prefix) or path[len(prefix)] == "/"
 
 
+def _is_app_rule(rule):
+    text = str(rule or "").strip().lower()
+    return text.endswith(".exe") or "\\" in text
+
+
+def site_rules(rules):
+    """Quita de una lista mixta las reglas de programas (.exe); deja solo páginas y palabras clave."""
+    return [rule for rule in (rules or ()) if not _is_app_rule(rule)]
+
+
 def match_url(url, title, rules):
     """Devuelve la primera regla de `rules` que coincide con la URL (o el título si falta URL)."""
     url = (url or "").strip()
@@ -432,7 +442,7 @@ def match_url(url, title, rules):
         if not path.startswith("/"):
             path = "/" + path
     title_l = (title or "").lower()
-    for raw in rules or ():
+    for raw in site_rules(rules):
         rule = str(raw).strip().lower()
         if not rule:
             continue
@@ -768,6 +778,8 @@ class FocusGuard(QThread):
         self._running = False
         self._active = False
         self._matched = ""
+        self._current_title = ""
+        self._active_title = ""
 
     def set_rules(self, blocked_sites, blocked_apps, whitelist, mode=None, commitment=None):
         with self._lock:
@@ -833,6 +845,7 @@ class FocusGuard(QThread):
         except Exception:
             self._emit(False, "", "", 0, "")
             return
+        self._current_title = title
 
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
         proc = _process_name(pid)
@@ -879,20 +892,28 @@ class FocusGuard(QThread):
 
         url = _url_from_uia(hwnd)
         if not url and self._active and self._matched:
-            # La lectura UIA falló de forma momentánea (carga, maximizar o minimizar).
-            # Se conserva la alerta activa para no cancelar la cuenta atrás.
+            # La lectura UIA falló de forma momentánea. Si el título de la ventana cambió,
+            # el usuario ya cambió de pestaña: se cancela la alerta en vez de conservarla.
+            if self._active_title and title != self._active_title:
+                self._emit(False, "", "", 0, "")
             return
         if match_url(url, title, whitelist):
             self._emit(False, "", "", 0, "")
             return
-        matched = match_url(url, title, sites)
+        matched = match_url(url, title, site_rules(sites))
         self._emit(bool(matched), matched, url or title, hwnd, "tab" if matched else "")
 
     def _check_whitelist(self, proc, is_browser, hwnd, title, whitelist):
         """Modo Lista Blanca: solo se permite lo que coincide con la lista de permitidos."""
         if is_browser:
             url = _url_from_uia(hwnd)
-            if match_url(url, title, whitelist):
+            if not url and self._active and self._matched:
+                # La lectura UIA falló de forma momentánea. Si el título cambió, se cancela la alerta.
+                if self._active_title and title != self._active_title:
+                    self._emit(False, "", "", 0, "")
+                return
+            allowed_sites = site_rules(whitelist)
+            if match_url(url, title, allowed_sites):
                 self._emit(False, "", "", 0, "")
                 return
             clean_title = clean_tab_title(title)
@@ -914,4 +935,6 @@ class FocusGuard(QThread):
             return
         self._active = active
         self._matched = matched
+        if active:
+            self._active_title = self._current_title
         self.distractionChanged.emit(active, matched, detail, hwnd, kind)

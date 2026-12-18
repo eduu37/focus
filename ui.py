@@ -21,6 +21,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -64,11 +65,12 @@ from config import (
     PILL_OPACITY_MIN,
     TIME_PRESETS,
     clean_apps,
+    clean_hotkey,
     clean_sites,
     clean_whitelist,
 )
 from favicons import FaviconManager
-from guard import OpenItemsScanner
+from guard import OpenItemsScanner, match_app, match_url
 from i18n import get_language, set_language, tr, weekday_label
 import theme
 from updater import APP_VERSION
@@ -79,8 +81,7 @@ PILL_GOAL_WIDTH = 246
 PILL_HEIGHT = 38
 CARD_RADIUS = 20.0
 GUARD_PAGE_HEIGHT = 430
-HOLD_MS = 2000  # tiempo de pulsación para pausar o reiniciar con el bloqueo activo
-STATS_PAGE_HEIGHT = 430
+HOLD_MS = 2000  # tiempo de pulsación para pausar o reiniciar con el Modo Compromiso activo
 
 BG_COLOR = QColor("#16181d")
 BG_ALERT = QColor("#2b1316")
@@ -109,6 +110,105 @@ def format_focus_minutes(minutes):
     if hours:
         return f"{hours}h {mins:02d}m"
     return f"{mins}m"
+
+class HotkeyButton(QPushButton):
+    """Botón que captura un atajo al pulsarlo (por ejemplo Ctrl+Alt+S)."""
+
+    hotkeyCaptured = Signal(str)
+
+    def __init__(self, combo="", parent=None):
+        super().__init__(parent)
+        self._combo = str(combo or "")
+        self._capturing = False
+        self.setObjectName("chip")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMinimumWidth(112)
+        self.clicked.connect(self._begin_capture)
+        self._refresh_text()
+
+    def combo(self):
+        return self._combo
+
+    def set_combo(self, combo):
+        self._capturing = False
+        self._combo = str(combo or "")
+        self._refresh_text()
+
+    def _refresh_text(self):
+        self.setText(tr("Presiona el atajo…") if self._capturing else self._combo)
+
+    def _begin_capture(self):
+        if self._capturing:
+            return
+        self._capturing = True
+        self._refresh_text()
+        self.setFocus(Qt.OtherFocusReason)
+        self.grabKeyboard()
+
+    def _finish(self, combo=None):
+        was_capturing = self._capturing
+        self._capturing = False
+        if was_capturing:
+            self.releaseKeyboard()
+        if combo is not None:
+            self._combo = combo
+        self._refresh_text()
+        if combo is not None:
+            self.hotkeyCaptured.emit(self._combo)
+
+    @staticmethod
+    def _key_name(key):
+        def code(name):
+            value = getattr(Qt, name)
+            return int(getattr(value, "value", value))
+
+        if code("Key_A") <= key <= code("Key_Z"):
+            return chr(key)
+        if code("Key_0") <= key <= code("Key_9"):
+            return chr(key)
+        if code("Key_F1") <= key <= code("Key_F12"):
+            return f"F{key - code('Key_F1') + 1}"
+        return None
+
+    def keyPressEvent(self, event):
+        if not self._capturing:
+            super().keyPressEvent(event)
+            return
+        key = int(event.key())
+        escape = int(getattr(Qt.Key_Escape, "value", Qt.Key_Escape))
+        if key == escape:
+            self._finish(None)
+            return
+        mods = event.modifiers()
+        parts = []
+        if mods & Qt.ControlModifier:
+            parts.append("Ctrl")
+        if mods & Qt.AltModifier:
+            parts.append("Alt")
+        if mods & Qt.ShiftModifier:
+            parts.append("Shift")
+        if mods & Qt.MetaModifier:
+            parts.append("Win")
+        name = self._key_name(key)
+        if not name or not any(part in ("Ctrl", "Alt", "Win") for part in parts):
+            self._finish(None)
+            return
+        combo = clean_hotkey("+".join(parts + [name]), "")
+        self._finish(combo or None)
+
+    def focusOutEvent(self, event):
+        if self._capturing:
+            self._finish(None)
+        super().focusOutEvent(event)
+
+    def mousePressEvent(self, event):
+        if self._capturing:
+            self._finish(None)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
 
 class WeekChart(QWidget):
     """Gráfico de barras del enfoque de los últimos 7 días."""
@@ -467,6 +567,11 @@ QLabel#ruleText { color: #dfe4ee; font-size: 11px; }
 QFrame#statCard { background: #101217; border: 1px solid #232833; border-radius: 12px; }
 QLabel#statValue { color: #eef1f6; font-size: 18px; font-weight: 600; }
 QLabel#statCaption { color: #7d8698; font-size: 10px; }
+QPushButton#statHead {
+    background: transparent; color: #b6bece; border: none; text-align: left;
+    padding: 2px 0; font-family: 'Segoe UI'; font-size: 11px; font-weight: 600;
+}
+QPushButton#statHead:hover { color: #eef1f6; }
 QProgressBar#goalProgress { background: #222733; border: none; border-radius: 3px; }
 QProgressBar#goalProgress::chunk { background: #6c8cff; border-radius: 3px; }
 QComboBox {
@@ -745,6 +850,7 @@ class FocusWidget(QWidget):
     profileRenameRequested = Signal(str, str)
     profileDeleteRequested = Signal(str)
     commitmentChanged = Signal(bool)
+    hotkeyChanged = Signal(str, str)
     tabActionChanged = Signal(str)
     appActionChanged = Signal(str)
     blocklistChanged = Signal(list)
@@ -759,7 +865,6 @@ class FocusWidget(QWidget):
     backgroundChanged = Signal(str)
     languageChanged = Signal(str)
     dailyGoalChanged = Signal(int)
-    pauseLockChanged = Signal(bool)
     holdCompleted = Signal(str)
 
     def __init__(self, cfg, parent=None):
@@ -783,13 +888,14 @@ class FocusWidget(QWidget):
         self._guard_mode = cfg.get("guard_mode", "blacklist")
         if self._guard_mode not in ("blacklist", "whitelist"):
             self._guard_mode = "blacklist"
-        self._tab_action = cfg.get("tab_action", "close")
+        self._tab_action = cfg.get("tab_action", "switch")
         self._app_action = cfg.get("app_action", "minimize")
         self._goal = str(cfg.get("goal", "") or "")
         self._profiles = dict(cfg.get("profiles", {}) or {})
         self._active_profile = str(cfg.get("active_profile", "Personalizado") or "Personalizado")
-        self._commitment = bool(cfg.get("commitment_mode", False))
-        self._pause_lock = bool(cfg.get("pause_lock", True))
+        self._commitment = bool(cfg.get("commitment_mode", True))
+        self._hotkey_start = clean_hotkey(cfg.get("hotkey_start"), "Ctrl+Alt+S")
+        self._hotkey_pill = clean_hotkey(cfg.get("hotkey_pill"), "Ctrl+Alt+P")
         self._hold_kind = ""
         self._hold_done = ""
         self._hold_clock = QElapsedTimer()
@@ -841,6 +947,12 @@ class FocusWidget(QWidget):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._toast.hide)
+
+        # Al acercar el mouse a la píldora se abre; al alejarlo se vuelve a cerrar.
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(350)
+        self._hover_timer.timeout.connect(self._on_hover_leave_timeout)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1173,29 +1285,12 @@ class FocusWidget(QWidget):
         self.commitment_chip.setCursor(Qt.PointingHandCursor)
         self.commitment_chip.setFocusPolicy(Qt.NoFocus)
         self.commitment_chip.setToolTip(
-            tr("Durante el enfoque bloquea ventanas Incógnito/InPrivate/Privada y desactiva Salir de la bandeja")
+            tr("Durante el enfoque: mantén presionado 2 s para pausar o reiniciar, bloquea ventanas privadas y no permite salir de la app")
         )
         self.commitment_chip.clicked.connect(self._on_commitment_clicked)
         comp_row.addWidget(self.commitment_chip)
         comp_row.addStretch(1)
         lay.addLayout(comp_row)
-        lay.addSpacing(5)
-
-        lock_row = QHBoxLayout()
-        lock_row.setSpacing(6)
-        self.pause_lock_chip = QPushButton(tr("Bloqueo de pausa"))
-        self.pause_lock_chip.setObjectName("chip")
-        self.pause_lock_chip.setCheckable(True)
-        self.pause_lock_chip.setChecked(self._pause_lock)
-        self.pause_lock_chip.setCursor(Qt.PointingHandCursor)
-        self.pause_lock_chip.setFocusPolicy(Qt.NoFocus)
-        self.pause_lock_chip.setToolTip(
-            tr("Para pausar o reiniciar durante el enfoque, mantén presionado el botón 2 segundos")
-        )
-        self.pause_lock_chip.clicked.connect(self._on_pause_lock_clicked)
-        lock_row.addWidget(self.pause_lock_chip)
-        lock_row.addStretch(1)
-        lay.addLayout(lock_row)
         lay.addSpacing(9)
 
         hint = QLabel(tr("Acción en pestañas bloqueadas"))
@@ -1488,23 +1583,60 @@ class FocusWidget(QWidget):
         parent_layout.addSpacing(6)
         return slider, value_label
 
+    def _make_stat_section(self, key, title):
+        """Tarjeta de Stats con cabecera desplegable."""
+        card = QFrame()
+        card.setObjectName("statCard")
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(10, 7, 10, 8)
+        outer.setSpacing(3)
+        toggle = QPushButton(tr(title) + " \u25b8")
+        toggle.setObjectName("statHead")
+        toggle.setCursor(Qt.PointingHandCursor)
+        toggle.setFocusPolicy(Qt.NoFocus)
+        toggle.setToolTip(tr("Mostrar u ocultar esta lista"))
+        toggle.clicked.connect(lambda _checked=False, k=key: self._toggle_stat_section(k))
+        outer.addWidget(toggle)
+        body = QWidget()
+        body.setObjectName("page")
+        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(0, 3, 0, 2)
+        body_lay.setSpacing(4)
+        body.hide()
+        outer.addWidget(body)
+        self._stat_sections[key] = {"title": title, "toggle": toggle, "body": body, "open": False}
+        return card, body_lay
+
+    def _update_stat_section_ui(self, key, count=None):
+        entry = getattr(self, "_stat_sections", {}).get(key)
+        if entry is None:
+            return
+        arrow = "\u25be" if entry["open"] else "\u25b8"
+        title = tr(entry["title"])
+        if count is not None:
+            title += f" ({int(count)})"
+        entry["toggle"].setText(f"{title} {arrow}")
+
+    def _toggle_stat_section(self, key):
+        entry = getattr(self, "_stat_sections", {}).get(key)
+        if entry is None:
+            return
+        entry["open"] = not entry["open"]
+        entry["body"].setVisible(entry["open"])
+        entry["body"].updateGeometry()
+        self._update_stat_section_ui(key, entry.get("count"))
+        if hasattr(self, "_stats_page"):
+            self._stats_page.layout().invalidate()
+        if not self._compact and self.isVisible():
+            # Espera a que Qt aplique el cambio de visibilidad antes de medir la altura.
+            QTimer.singleShot(0, self._animate_layout)
+
     def _build_stats_page(self):
-        outer = QWidget()
-        outer.setObjectName("page")
-        outer_lay = QVBoxLayout(outer)
-        outer_lay.setContentsMargins(0, 0, 0, 0)
-        outer_lay.setSpacing(0)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setFixedHeight(STATS_PAGE_HEIGHT)
-        scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
         page = QWidget()
         page.setObjectName("page")
         page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._stats_page = page
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 12, 4, 8)
         lay.setSpacing(8)
@@ -1519,17 +1651,12 @@ class FocusWidget(QWidget):
         cards.addWidget(card, 1)
         lay.addLayout(cards)
 
-        # Meta diaria
-        self.goal_card = QFrame()
-        self.goal_card.setObjectName("statCard")
-        goal_lay = QVBoxLayout(self.goal_card)
-        goal_lay.setContentsMargins(10, 7, 10, 9)
-        goal_lay.setSpacing(4)
+        # Desplegables: Meta diaria, Últimos 7 días, Distracciones frecuentes e Historial
+        self._stat_sections = {}
+
+        self.goal_card, goal_lay = self._make_stat_section("goal", "Meta diaria")
         goal_header = QHBoxLayout()
         goal_header.setContentsMargins(0, 0, 0, 0)
-        goal_title = QLabel(tr("Meta diaria"))
-        goal_title.setObjectName("statCaption")
-        goal_header.addWidget(goal_title)
         goal_header.addStretch(1)
         self.daily_goal_label = QLabel("")
         self.daily_goal_label.setObjectName("statCaption")
@@ -1544,16 +1671,9 @@ class FocusWidget(QWidget):
         goal_lay.addWidget(self.daily_goal_bar)
         lay.addWidget(self.goal_card)
 
-        self.week_card = QFrame()
-        self.week_card.setObjectName("statCard")
-        week_lay = QVBoxLayout(self.week_card)
-        week_lay.setContentsMargins(10, 8, 10, 8)
-        week_lay.setSpacing(4)
+        self.week_card, week_lay = self._make_stat_section("week", "Últimos 7 días")
         week_header = QHBoxLayout()
         week_header.setContentsMargins(0, 0, 0, 0)
-        week_title = QLabel(tr("Últimos 7 días"))
-        week_title.setObjectName("statCaption")
-        week_header.addWidget(week_title)
         week_header.addStretch(1)
         self.week_total_label = QLabel("")
         self.week_total_label.setObjectName("statCaption")
@@ -1563,30 +1683,14 @@ class FocusWidget(QWidget):
         week_lay.addWidget(self.week_chart)
         lay.addWidget(self.week_card)
 
-        # Distracciones más frecuentes
-        top_card = QFrame()
-        top_card.setObjectName("statCard")
-        top_lay = QVBoxLayout(top_card)
-        top_lay.setContentsMargins(10, 7, 10, 8)
-        top_lay.setSpacing(3)
-        top_title = QLabel(tr("Distracciones frecuentes"))
-        top_title.setObjectName("statCaption")
-        top_lay.addWidget(top_title)
+        top_card, top_lay = self._make_stat_section("top", "Distracciones frecuentes")
         self.top_distractions_layout = QVBoxLayout()
         self.top_distractions_layout.setContentsMargins(0, 2, 0, 0)
         self.top_distractions_layout.setSpacing(2)
         top_lay.addLayout(self.top_distractions_layout)
         lay.addWidget(top_card)
 
-        # Historial de sesiones
-        hist_card = QFrame()
-        hist_card.setObjectName("statCard")
-        hist_lay = QVBoxLayout(hist_card)
-        hist_lay.setContentsMargins(10, 7, 10, 8)
-        hist_lay.setSpacing(3)
-        hist_title = QLabel(tr("Historial de sesiones"))
-        hist_title.setObjectName("statCaption")
-        hist_lay.addWidget(hist_title)
+        hist_card, hist_lay = self._make_stat_section("history", "Historial de sesiones")
         self.history_layout = QVBoxLayout()
         self.history_layout.setContentsMargins(0, 2, 0, 0)
         self.history_layout.setSpacing(2)
@@ -1599,10 +1703,8 @@ class FocusWidget(QWidget):
         lay.addWidget(hint)
         lay.addStretch(1)
 
-        scroll.setWidget(page)
-        outer_lay.addWidget(scroll)
         self.set_stats(0, 0, 0)
-        return outer
+        return page
 
     def _build_settings_page(self):
         page = QWidget()
@@ -1691,6 +1793,21 @@ class FocusWidget(QWidget):
         )
         self.spin_daily_goal.setSingleStep(15)
         self.spin_daily_goal.valueChanged.connect(self._on_daily_goal_changed)
+        lay.addSpacing(12)
+
+        hotkeys_label = QLabel(tr("Atajos globales"))
+        hotkeys_label.setObjectName("groupLabel")
+        lay.addWidget(hotkeys_label)
+        lay.addSpacing(7)
+
+        self.hotkey_start_btn = self._add_hotkey_row(lay, tr("Iniciar / Pausar"), "start", self._hotkey_start)
+        lay.addSpacing(8)
+        self.hotkey_pill_btn = self._add_hotkey_row(lay, tr("Vista píldora"), "pill", self._hotkey_pill)
+        lay.addSpacing(4)
+        hotkeys_hint = QLabel(tr("Pulsa un atajo y presiona la combinación nueva. Esc cancela."))
+        hotkeys_hint.setObjectName("hintLabel")
+        hotkeys_hint.setWordWrap(True)
+        lay.addWidget(hotkeys_hint)
         lay.addSpacing(8)
 
         version = QLabel(tr("Versión {version} - Creado por Eduardo Ortega", version=APP_VERSION))
@@ -1699,6 +1816,25 @@ class FocusWidget(QWidget):
         lay.addWidget(version)
         lay.addStretch(1)
         return page
+
+    def _add_hotkey_row(self, parent_layout, label_text, kind, combo):
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        label = QLabel(label_text)
+        label.setObjectName("groupLabel")
+        row.addWidget(label)
+        row.addStretch(1)
+        button = HotkeyButton(combo)
+        button.hotkeyCaptured.connect(lambda c, k=kind: self.hotkeyChanged.emit(k, c))
+        row.addWidget(button)
+        parent_layout.addLayout(row)
+        return button
+
+    def set_hotkeys(self, start_combo, pill_combo):
+        self._hotkey_start = clean_hotkey(start_combo, "Ctrl+Alt+S")
+        self._hotkey_pill = clean_hotkey(pill_combo, "Ctrl+Alt+P")
+        self.hotkey_start_btn.set_combo(self._hotkey_start)
+        self.hotkey_pill_btn.set_combo(self._hotkey_pill)
 
     def _make_stat_card(self, caption):
         frame = QFrame()
@@ -2048,7 +2184,7 @@ class FocusWidget(QWidget):
                 continue
             icon = exe_icon(item.get("path", ""))
             if mode_white:
-                if exe in self._whitelist:
+                if match_app(exe, self._whitelist):
                     buttons = [(tr("Permitido"), None)]
                 else:
                     button = QPushButton(tr("+ Permitir"))
@@ -2096,12 +2232,12 @@ class FocusWidget(QWidget):
                 icon = browser_fallback_icon(browser)
             if host:
                 if mode_white:
-                    if host in self._whitelist:
+                    if match_url(url, title, self._whitelist):
                         buttons = [(tr("Permitido"), None)]
                     else:
                         buttons = [self._tab_add_button(host, path, _title_keyword(title), True)]
                 else:
-                    if host in self._blocked_sites:
+                    if match_url(url, title, self._blocked_sites):
                         buttons = [(tr("Bloqueado"), None)]
                     else:
                         buttons = [self._tab_add_button(host, path, _title_keyword(title), False)]
@@ -2110,8 +2246,8 @@ class FocusWidget(QWidget):
                 keyword = _title_keyword(title)
                 sub = f"{browser}{tr(' · sin URL')}"
                 if keyword:
-                    is_allowed = keyword in self._whitelist
-                    is_blocked = keyword in self._blocked_sites
+                    is_allowed = bool(match_url("", title, self._whitelist))
+                    is_blocked = bool(match_url("", title, self._blocked_sites))
                     if mode_white:
                         if is_allowed:
                             buttons = [(tr("Permitido"), None)]
@@ -2216,9 +2352,12 @@ class FocusWidget(QWidget):
         self._update_pause_lock_tooltips()
         self._update_colors()
 
-    def set_pause_lock(self, enabled):
-        self._pause_lock = bool(enabled)
-        if not self._pause_lock:
+    def set_commitment(self, enabled):
+        self._commitment = bool(enabled)
+        self.commitment_chip.blockSignals(True)
+        self.commitment_chip.setChecked(self._commitment)
+        self.commitment_chip.blockSignals(False)
+        if not self._commitment:
             self._cancel_hold()
         self._update_pause_lock_tooltips()
 
@@ -2236,7 +2375,7 @@ class FocusWidget(QWidget):
             self.reset_btn.setToolTip("")
 
     def _hold_required(self, which):
-        if not self._pause_lock or self._phase != "focus":
+        if not self._commitment or self._phase != "focus":
             return False
         if which == "primary":
             return self._running
@@ -2461,6 +2600,24 @@ class FocusWidget(QWidget):
                 row.addWidget(summary_label)
                 self.history_layout.addLayout(row)
 
+        top_count = len([e for e in top_distractions[:3] if isinstance(e, dict)])
+        history_count = len([e for e in recent_sessions[:5] if isinstance(e, dict)])
+        for key, count in (("top", top_count), ("history", history_count)):
+            entry = getattr(self, "_stat_sections", {}).get(key)
+            if entry is not None:
+                entry["count"] = count
+                self._update_stat_section_ui(key, count)
+
+        # La página de Stats ya no tiene scroll propio: si cambia el contenido visible,
+        # se ajusta la altura del panel para que ninguna tarjeta quede cortada.
+        if (
+            hasattr(self, "_stats_page")
+            and self.stack.currentWidget() is self._stats_page
+            and not self._compact
+            and self.isVisible()
+        ):
+            self._animate_layout()
+
     def set_volume_percent(self, percent):
         percent = max(0, min(100, int(percent)))
         self.volume_slider.blockSignals(True)
@@ -2530,7 +2687,7 @@ class FocusWidget(QWidget):
         return self._guard_mode
 
     # ------------------------------------------------------------------ perfiles
-    _BUILTIN_PROFILES = ("Personalizado", "Estudio Profundo", "Trabajo Normal", "Libre")
+    _BUILTIN_PROFILES = ("Personalizado", "Estudio Profundo", "Trabajo Normal")
 
     def _profile_label(self, name):
         return tr(name) if name in self._BUILTIN_PROFILES else name
@@ -2662,10 +2819,11 @@ class FocusWidget(QWidget):
         self._break = int(cfg["break_minutes"])
         mode = cfg.get("guard_mode", "blacklist")
         self._guard_mode = mode if mode in ("blacklist", "whitelist") else "blacklist"
-        self._tab_action = cfg.get("tab_action", "close")
+        self._tab_action = cfg.get("tab_action", "switch")
         self._app_action = cfg.get("app_action", "minimize")
-        self._commitment = bool(cfg.get("commitment_mode", False))
-        self._pause_lock = bool(cfg.get("pause_lock", True))
+        self._commitment = bool(cfg.get("commitment_mode", True))
+        self._hotkey_start = clean_hotkey(cfg.get("hotkey_start"), "Ctrl+Alt+S")
+        self._hotkey_pill = clean_hotkey(cfg.get("hotkey_pill"), "Ctrl+Alt+P")
         self._goal = str(cfg.get("goal", "") or "")
         self._profiles = dict(cfg.get("profiles", {}) or {})
         self._active_profile = str(cfg.get("active_profile", "Personalizado") or "Personalizado")
@@ -2696,11 +2854,10 @@ class FocusWidget(QWidget):
         self.commitment_chip.blockSignals(True)
         self.commitment_chip.setChecked(self._commitment)
         self.commitment_chip.blockSignals(False)
-        self.pause_lock_chip.blockSignals(True)
-        self.pause_lock_chip.setChecked(self._pause_lock)
-        self.pause_lock_chip.blockSignals(False)
         self._cancel_hold()
         self._update_pause_lock_tooltips()
+        if hasattr(self, "hotkey_start_btn"):
+            self.set_hotkeys(self._hotkey_start, self._hotkey_pill)
         self.goal_edit.blockSignals(True)
         self.goal_edit.setText(self._goal)
         self.goal_edit.blockSignals(False)
@@ -2737,12 +2894,10 @@ class FocusWidget(QWidget):
 
     def _on_commitment_clicked(self):
         self._commitment = bool(self.commitment_chip.isChecked())
+        if not self._commitment:
+            self._cancel_hold()
+        self._update_pause_lock_tooltips()
         self.commitmentChanged.emit(self._commitment)
-
-    def _on_pause_lock_clicked(self):
-        self._pause_lock = bool(self.pause_lock_chip.isChecked())
-        self.set_pause_lock(self._pause_lock)
-        self.pauseLockChanged.emit(self._pause_lock)
 
     # ------------------------------------------------------------------ vista / animación
     def _expanded_height(self):
@@ -3134,6 +3289,34 @@ class FocusWidget(QWidget):
             event.accept()
             return
         super().wheelEvent(event)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        if self._compact:
+            self._hover_timer.stop()
+            self.set_compact(False, smooth=True)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        if self._compact:
+            return
+        self._hover_timer.start()
+
+    def _on_hover_leave_timeout(self):
+        if self._compact or not self.isVisible() or self._prebreak:
+            return
+        if self._dragging or self._hold_kind:
+            self._hover_timer.start()
+            return
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            self._hover_timer.start()
+            return
+        if QApplication.mouseButtons() != Qt.NoButton:
+            self._hover_timer.start()
+            return
+        if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+            return
+        self.set_compact(True, smooth=True)
 
     def closeEvent(self, event):
         event.accept()

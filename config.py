@@ -108,7 +108,7 @@ DEFAULT_PROFILES = {
         "prebreak_seconds": 20,
         "grace_seconds": 3,
         "guard_mode": "blacklist",
-        "tab_action": "close",
+        "tab_action": "switch",
         "app_action": "minimize",
         "blocked_sites": [
             "facebook.com", "instagram.com", "x.com", "twitter.com", "tiktok.com", "reddit.com",
@@ -126,27 +126,34 @@ DEFAULT_PROFILES = {
         "prebreak_seconds": 20,
         "grace_seconds": 3,
         "guard_mode": "blacklist",
-        "tab_action": "close",
+        "tab_action": "switch",
         "app_action": "minimize",
         "blocked_sites": ["youtube.com", "instagram.com", "x.com"],
         "blocked_apps": [],
         "whitelist": [],
     },
-    "Libre": {
-        "focus_minutes": 25,
-        "break_minutes": 5,
-        "long_break_minutes": 15,
-        "long_break_every": 4,
-        "prebreak_seconds": 20,
-        "grace_seconds": 3,
-        "guard_mode": "blacklist",
-        "tab_action": "warn",
-        "app_action": "minimize",
-        "blocked_sites": [],
-        "blocked_apps": [],
-        "whitelist": [],
-    },
 }
+
+# Perfil "Libre" que traían versiones anteriores; se quita si no se modificó.
+_LEGACY_LIBRE_PROFILE = {
+    "focus_minutes": 25,
+    "break_minutes": 5,
+    "long_break_minutes": 15,
+    "long_break_every": 4,
+    "prebreak_seconds": 20,
+    "grace_seconds": 3,
+    "guard_mode": "blacklist",
+    "tab_action": "warn",
+    "app_action": "minimize",
+    "blocked_sites": [],
+    "blocked_apps": [],
+    "whitelist": [],
+}
+
+_HOTKEY_MODS = ("Ctrl", "Alt", "Shift", "Win")
+_HOTKEY_KEYS = tuple(chr(code) for code in range(ord("A"), ord("Z") + 1)) + tuple(str(d) for d in range(10)) + tuple(
+    f"F{n}" for n in range(1, 13)
+)
 
 DEFAULTS = {
     "focus_minutes": 25,
@@ -156,7 +163,7 @@ DEFAULTS = {
     "prebreak_seconds": 20,
     "grace_seconds": 3,
     "guard_mode": "blacklist",  # "blacklist" (Lista Negra) | "whitelist" (Lista Blanca)
-    "tab_action": "close",
+    "tab_action": "switch",
     "app_action": "minimize",
     "strict_mode": False,  # campo heredado de v1/v2; ya no se usa
     "blocked_sites": ["youtube.com", "instagram.com", "x.com"],
@@ -166,9 +173,10 @@ DEFAULTS = {
     "muted": False,
     "pill_opacity": 0.9,
     "goal": "",
-    "commitment_mode": False,
+    "commitment_mode": True,  # Modo Compromiso: bloqueo de pausa + ventanas privadas + salir bloqueado
+    "hotkey_start": "Ctrl+Alt+S",
+    "hotkey_pill": "Ctrl+Alt+P",
     "active_profile": "Personalizado",
-    "pause_lock": True,
     "dismissed_update": "",
     "language": "es",
     "accent": "blue",
@@ -225,6 +233,41 @@ def clean_apps(value):
     return apps
 
 
+def clean_hotkey(value, fallback=""):
+    """Normaliza un atajo tipo "Ctrl+Alt+S". Devuelve `fallback` si no es válido."""
+    if not isinstance(value, str):
+        return fallback
+    mods = []
+    key = ""
+    for raw in value.split("+"):
+        token = raw.strip()
+        if not token:
+            continue
+        low = token.lower()
+        if low in ("ctrl", "control"):
+            mod = "Ctrl"
+        elif low == "alt":
+            mod = "Alt"
+        elif low == "shift":
+            mod = "Shift"
+        elif low in ("win", "meta"):
+            mod = "Win"
+        else:
+            mod = ""
+        if mod:
+            if mod not in mods:
+                mods.append(mod)
+            continue
+        upper = token.upper()
+        if upper not in _HOTKEY_KEYS or key:
+            return fallback
+        key = upper
+    if not key or not any(mod in mods for mod in ("Ctrl", "Alt", "Win")):
+        return fallback
+    ordered = [mod for mod in _HOTKEY_MODS if mod in mods]
+    return "+".join(ordered + [key])
+
+
 def clean_whitelist(value):
     """Normaliza permitidos: mezcla de páginas/reglas ("scholar.google.com") y ejecutables ("Acrobat.exe")."""
     if isinstance(value, str):
@@ -262,7 +305,7 @@ def _clean_profile(raw, fallback=None):
     for key in LIMITS:
         data[key] = _clean_int(data.get(key), key)
     data["guard_mode"] = _clean_choice(data.get("guard_mode"), GUARD_MODES, "blacklist")
-    data["tab_action"] = _clean_choice(data.get("tab_action"), TAB_ACTIONS, "close")
+    data["tab_action"] = _clean_choice(data.get("tab_action"), TAB_ACTIONS, "switch")
     data["app_action"] = _clean_choice(data.get("app_action"), APP_ACTIONS, "minimize")
     data["blocked_sites"] = clean_sites(data.get("blocked_sites"))
     data["blocked_apps"] = clean_apps(data.get("blocked_apps"))
@@ -271,14 +314,18 @@ def _clean_profile(raw, fallback=None):
 
 
 def clean_profiles(value):
-    """Usa los perfiles guardados si existen; si no, carga los tres por defecto."""
+    """Usa los perfiles guardados si existen; si no, carga los dos por defecto."""
     profiles = {}
+    legacy_libre = _clean_profile(_LEGACY_LIBRE_PROFILE)
     if isinstance(value, dict):
         for name, prof in value.items():
             if not isinstance(name, str) or not name.strip():
                 continue
             key = name.strip()[:40]
-            profiles[key] = _clean_profile(prof)
+            cleaned = _clean_profile(prof)
+            if key == "Libre" and cleaned == legacy_libre:
+                continue
+            profiles[key] = cleaned
     if profiles:
         return profiles
     for name, prof in DEFAULT_PROFILES.items():
@@ -337,6 +384,11 @@ def load_config():
             stored = json.load(fh)
         if isinstance(stored, dict):
             cfg.update({k: v for k, v in stored.items() if k in DEFAULTS})
+            if "commitment_mode" in stored or "pause_lock" in stored:
+                # v1.4.0 juntó Modo Compromiso y Bloqueo de pausa en una sola opción.
+                cfg["commitment_mode"] = bool(stored.get("commitment_mode", False)) or bool(
+                    stored.get("pause_lock", False)
+                )
     except (OSError, ValueError):
         pass
     for key in LIMITS:
@@ -352,8 +404,9 @@ def load_config():
     cfg["muted"] = bool(cfg.get("muted", False))
     cfg["pill_opacity"] = _clean_unit(cfg.get("pill_opacity"), DEFAULTS["pill_opacity"], PILL_OPACITY_MIN)
     cfg["goal"] = str(cfg.get("goal", "") or "").strip()[:120]
-    cfg["commitment_mode"] = bool(cfg.get("commitment_mode", False))
-    cfg["pause_lock"] = bool(cfg.get("pause_lock", True))
+    cfg["commitment_mode"] = bool(cfg.get("commitment_mode", True))
+    cfg["hotkey_start"] = clean_hotkey(cfg.get("hotkey_start"), DEFAULTS["hotkey_start"])
+    cfg["hotkey_pill"] = clean_hotkey(cfg.get("hotkey_pill"), DEFAULTS["hotkey_pill"])
     cfg["profiles"] = clean_profiles(stored.get("profiles") if isinstance(stored, dict) else None)
     active = str(cfg.get("active_profile", "") or "").strip()
     cfg["active_profile"] = active if active in cfg["profiles"] else "Personalizado"
@@ -379,8 +432,9 @@ def save_config(cfg):
     data["muted"] = bool(cfg.get("muted", False))
     data["pill_opacity"] = _clean_unit(cfg.get("pill_opacity"), DEFAULTS["pill_opacity"], PILL_OPACITY_MIN)
     data["goal"] = str(cfg.get("goal", "") or "").strip()[:120]
-    data["commitment_mode"] = bool(cfg.get("commitment_mode", False))
-    data["pause_lock"] = bool(cfg.get("pause_lock", True))
+    data["commitment_mode"] = bool(cfg.get("commitment_mode", True))
+    data["hotkey_start"] = clean_hotkey(cfg.get("hotkey_start"), DEFAULTS["hotkey_start"])
+    data["hotkey_pill"] = clean_hotkey(cfg.get("hotkey_pill"), DEFAULTS["hotkey_pill"])
     profiles = clean_profiles(cfg.get("profiles"))
     data["profiles"] = profiles
     active = str(cfg.get("active_profile", "") or "").strip()

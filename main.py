@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from audio import AudioManager
 from config import apply_profile as apply_profile_to_config
-from config import capture_profile, load_config, save_config
+from config import capture_profile, clean_hotkey, load_config, save_config
 from guard import (
     FocusGuard,
     close_window,
@@ -23,7 +23,7 @@ from guard import (
     minimize_window,
     send_tab_action,
 )
-from hotkeys import HotkeyFilter
+from hotkeys import HotkeyFilter, SessionEventFilter
 from i18n import set_language, tr
 from lock_screen import LockScreen
 from stats import compute_summary, load_stats, record_session
@@ -32,6 +32,7 @@ from ui import FocusWidget, format_time, make_app_icon
 from updater import APP_VERSION, RELEASES_PAGE, UpdateChecker
 
 POSTPONE_SECONDS = 300.0
+PARTIAL_MIN_SECONDS = 60.0  # tiempo mínimo para guardar una sesión parcial
 
 TRAY_MENU_STYLE = """
 QMenu { background: #16181d; color: #e6e9f0; border: 1px solid #2a2f3a; padding: 4px;
@@ -61,6 +62,7 @@ class AppController(QObject):
         self._quitting = False
         self.running = False
         self._started = False
+        self._focus_recorded_elapsed = 0.0
         self.total = float(self.cfg["focus_minutes"] * 60)
         self.remaining = float(self.total)
         self._last_tick = 0.0
@@ -84,7 +86,7 @@ class AppController(QObject):
             self.cfg["blocked_apps"],
             self.cfg["whitelist"],
             mode=self.cfg["guard_mode"],
-            commitment=self.cfg.get("commitment_mode", False),
+            commitment=self.cfg.get("commitment_mode", True),
         )
         self.lock = LockScreen()
 
@@ -104,7 +106,6 @@ class AppController(QObject):
         self.widget.startClicked.connect(self.toggle_start)
         self.widget.resetClicked.connect(self.reset)
         self.widget.holdCompleted.connect(self._on_hold_completed)
-        self.widget.pauseLockChanged.connect(self._on_pause_lock_changed)
         self.widget.postponeClicked.connect(self.postpone_break)
         self.widget.hideRequested.connect(self._request_quit)
         self.widget.focusMinutesChanged.connect(self._on_focus_minutes)
@@ -126,6 +127,7 @@ class AppController(QObject):
         self.widget.profileRenameRequested.connect(self.rename_profile)
         self.widget.profileDeleteRequested.connect(self.delete_profile)
         self.widget.commitmentChanged.connect(self._on_commitment_changed)
+        self.widget.hotkeyChanged.connect(self._on_hotkey_changed)
         self.widget.volumeChanged.connect(self._on_volume_changed)
         self.widget.mutedToggled.connect(self._on_muted_toggled)
         self.widget.pillOpacityChanged.connect(self._on_pill_opacity_changed)
@@ -138,7 +140,12 @@ class AppController(QObject):
         self.guard.distractionChanged.connect(self._on_distraction)
         self.lock.emergencyUnlocked.connect(self._on_emergency_unlock)
 
-        self.hotkeys = HotkeyFilter(self._on_hotkey_start, self._on_hotkey_pill)
+        self.hotkeys = HotkeyFilter(
+            self._on_hotkey_start,
+            self._on_hotkey_pill,
+            self.cfg.get("hotkey_start"),
+            self.cfg.get("hotkey_pill"),
+        )
         try:
             self.hotkeys.register()
             self.app.installNativeEventFilter(self.hotkeys)
@@ -174,6 +181,14 @@ class AppController(QObject):
         self.widget.raise_()
         self._refresh_widget()
 
+        # Pausa automática cuando Windows bloquea la sesión o suspende el equipo.
+        self.session_events = SessionEventFilter(self._on_session_locked)
+        try:
+            self.app.installNativeEventFilter(self.session_events)
+            self.session_events.attach(int(self.widget.winId()))
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------ bandeja del sistema
     def _create_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -205,7 +220,7 @@ class AppController(QObject):
             return
         self.tray_profile_menu.clear()
         active = self.cfg.get("active_profile", "")
-        builtins = ("Personalizado", "Estudio Profundo", "Trabajo Normal", "Libre")
+        builtins = ("Personalizado", "Estudio Profundo", "Trabajo Normal")
         for name in self.cfg.get("profiles", {}):
             label = tr(name) if name in builtins else name
             action = QAction(label, self.tray_profile_menu)
@@ -266,7 +281,7 @@ class AppController(QObject):
     def _refresh_widget(self):
         can_resume = self._started and not self.running
         self.widget.set_phase(self.phase)
-        self.widget.set_pause_lock(bool(self.cfg.get("pause_lock", True)))
+        self.widget.set_commitment(bool(self.cfg.get("commitment_mode", True)))
         self.widget.set_running(self.running, can_resume)
         self.widget.set_time(self.remaining, self.total)
         self._update_tray()
@@ -282,7 +297,7 @@ class AppController(QObject):
             self.cfg["blocked_apps"],
             self.cfg["whitelist"],
             mode=self.cfg["guard_mode"],
-            commitment=self.cfg.get("commitment_mode", False),
+            commitment=self.cfg.get("commitment_mode", True),
         )
 
     def _stop_session(self):
@@ -326,10 +341,6 @@ class AppController(QObject):
             self.widget.set_prebreak(False)
 
     # ------------------------------------------------------------------ controles
-    def _pause_lock_active(self):
-        """Bloqueo de pausa/reinicio: activo durante una sesión de enfoque iniciada."""
-        return bool(self.cfg.get("pause_lock", True)) and self.phase == "focus" and self._started
-
     def _lock_message(self, text):
         if not self.widget.isVisible() and not self.lock.is_active:
             self.show_widget(activate=False)
@@ -337,7 +348,7 @@ class AppController(QObject):
 
     def toggle_start(self):
         if self.running:
-            if self._pause_lock_active():
+            if self._commitment_active():
                 self._lock_message("Enfoque bloqueado: mantén presionado el botón para pausar")
                 return
             self.pause()
@@ -352,6 +363,7 @@ class AppController(QObject):
                 self.remaining = float(self.total)
                 self.distractions_count = 0
                 self.distraction_rules = {}
+                self._focus_recorded_elapsed = 0.0
                 new_session = True
         self.running = True
         self._started = True
@@ -377,22 +389,26 @@ class AppController(QObject):
         self.running = False
         self.tick_timer.stop()
         if self.phase == "focus":
+            self._record_focus_pending(PARTIAL_MIN_SECONDS)
             self._stop_guard()
             self._clear_alert()
             self._clear_prebreak()
         self._refresh_widget()
 
     def reset(self):
-        if self._pause_lock_active():
+        if self._commitment_active():
             self._lock_message("Enfoque bloqueado: mantén presionado Reiniciar")
             return
         self._reset_session()
 
     def _reset_session(self):
+        if self.phase == "focus" and self._started:
+            self._record_focus_pending(PARTIAL_MIN_SECONDS)
         self._stop_session()
         self.phase = "focus"
         self.running = False
         self._started = False
+        self._focus_recorded_elapsed = 0.0
         self.distractions_count = 0
         self.distraction_rules = {}
         self.focus_cycles = 0
@@ -414,7 +430,7 @@ class AppController(QObject):
         self._refresh_widget()
 
     def _request_quit(self):
-        if self._pause_lock_active():
+        if self._commitment_active():
             self._lock_message("Enfoque bloqueado: no puedes salir mientras el enfoque esté activo")
             return
         self.quit()
@@ -432,10 +448,17 @@ class AppController(QObject):
         self.tick_timer.stop()
         self.grace_timer.stop()
         self.save_timer.stop()
+        if self.phase == "focus" and self._started:
+            self._record_focus_pending(PARTIAL_MIN_SECONDS)
         self._stop_guard()
         try:
             self.hotkeys.unregister()
             self.app.removeNativeEventFilter(self.hotkeys)
+        except Exception:
+            pass
+        try:
+            self.session_events.detach()
+            self.app.removeNativeEventFilter(self.session_events)
         except Exception:
             pass
         self.widget.stop_scanner()
@@ -503,17 +526,36 @@ class AppController(QObject):
         self.show_widget()
         self.audio.play("break_end")
 
-    def _record_completed_focus(self):
-        duration_minutes = self.total / 60.0
-        self.focus_cycles += 1
+    def _record_focus_pending(self, minimum_seconds=0.0):
+        """Guarda como sesión el enfoque aún no guardado (parcial o al completar)."""
+        if self.phase != "focus" or not self._started:
+            return
+        elapsed = max(0.0, self.total - self.remaining)
+        pending = elapsed - self._focus_recorded_elapsed
+        if pending <= 0.05 or pending < minimum_seconds:
+            return
+        self._focus_recorded_elapsed = elapsed
+        minutes = pending / 60.0
         data = record_session(
-            duration_minutes,
+            minutes,
             self.distractions_count,
             distraction_rules=self.distraction_rules,
         )
         self.distractions_count = 0
         self.distraction_rules = {}
         self._show_stats(data)
+
+    def _record_completed_focus(self):
+        self.focus_cycles += 1
+        self._record_focus_pending(0.0)
+        self._focus_recorded_elapsed = 0.0
+        self.distractions_count = 0
+        self.distraction_rules = {}
+
+    def _on_session_locked(self):
+        """Windows bloqueó la pantalla o suspendió el equipo: se pausa el enfoque."""
+        if self.phase == "focus" and self.running:
+            self.pause()
 
     def _show_stats(self, data=None):
         data = data if data is not None else load_stats()
@@ -570,9 +612,6 @@ class AppController(QObject):
             _, fg_pid = win32process.GetWindowThreadProcessId(fg)
             if fg_pid == os.getpid():
                 return True
-            _, target_pid = win32process.GetWindowThreadProcessId(hwnd)
-            if fg_pid == target_pid and fg != hwnd:
-                return True
         except Exception:
             return False
         return False
@@ -626,6 +665,15 @@ class AppController(QObject):
         kind, action, hwnd = self._alert_kind, self._alert_action, self._alert_hwnd
         if action in ("", "warn"):
             return
+        if kind == "tab" and not (self.widget.isVisible() and self.widget.isActiveWindow()):
+            # Si el usuario ya no está en la ventana alertada (cambió de app), no se actúa.
+            try:
+                fg = win32gui.GetForegroundWindow()
+                if fg and hwnd and fg != hwnd:
+                    self._clear_alert()
+                    return
+            except Exception:
+                pass
         if kind in ("app", "private"):
             ok = close_window(hwnd) if action == "close" else minimize_window(hwnd)
             self.guard.forget_state()
@@ -671,18 +719,42 @@ class AppController(QObject):
         self.widget.toggle_compact()
 
     def _commitment_active(self):
-        return bool(self.cfg.get("commitment_mode")) and self.phase == "focus" and self.running
+        """Modo Compromiso activo: enfoque iniciado (corriendo o en pausa)."""
+        return bool(self.cfg.get("commitment_mode", True)) and self.phase == "focus" and self._started
 
     def _on_commitment_changed(self, enabled):
         self.cfg["commitment_mode"] = bool(enabled)
         save_config(self.cfg)
         self._push_rules()
-        self._update_tray()
-
-    def _on_pause_lock_changed(self, enabled):
-        self.cfg["pause_lock"] = bool(enabled)
-        save_config(self.cfg)
         self._refresh_widget()
+
+    def _on_hotkey_changed(self, kind, combo):
+        if kind not in ("start", "pill"):
+            return
+        key = "hotkey_start" if kind == "start" else "hotkey_pill"
+        other = "hotkey_pill" if kind == "start" else "hotkey_start"
+        combo = clean_hotkey(combo, self.cfg[key])
+        if combo == self.cfg.get(other):
+            self.widget.show_toast(tr("Ese atajo ya está en uso"))
+            self.widget.set_hotkeys(self.cfg["hotkey_start"], self.cfg["hotkey_pill"])
+            return
+        old = (self.cfg["hotkey_start"], self.cfg["hotkey_pill"])
+        new_start = combo if kind == "start" else old[0]
+        new_pill = combo if kind == "pill" else old[1]
+        self.hotkeys.unregister()
+        self.hotkeys.set_shortcuts(new_start, new_pill)
+        registered = self.hotkeys.register()
+        if len(registered) < 2:
+            self.hotkeys.unregister()
+            self.hotkeys.set_shortcuts(*old)
+            self.hotkeys.register()
+            self.widget.show_toast(tr("No se pudo usar ese atajo"))
+            self.widget.set_hotkeys(*old)
+            return
+        self.cfg[key] = combo
+        save_config(self.cfg)
+        self.widget.set_hotkeys(self.cfg["hotkey_start"], self.cfg["hotkey_pill"])
+        self.widget.show_toast(tr("Atajo guardado: {combo}", combo=combo))
 
     def _on_goal_changed(self, goal):
         self.cfg["goal"] = str(goal or "").strip()[:120]
